@@ -22,5 +22,7 @@ El anfitrión crea la sala y comparte el código de 5 letras; el anfitrión simu
 ```
 npm install
 npm run dev      # servidor local
-npm run build    # genera dist/ (publicable en Netlify / cualquier hosting estático)
+npm run build    # genera dist/ (publicable en cualquier hosting estático; se despliega solo a GitHub Pages con `.github/workflows/pages.yml`)
 ```
+
+**Jugar:** https://pomnijax899-web.github.io/publish/
