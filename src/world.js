@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { makeTex, paintTex } from './util.js';
 import { Assets } from './assets.js';
 import { createDecor } from './decor.js';
+import { installContainers } from './containers.js';
 
 export const Y = [-3.6, 0, 3.6, 7.2]; // sótano, planta baja, planta alta, ático
 export const WH = 3.3;
@@ -19,7 +20,7 @@ export function roomAt(lvl, x, z) { for (const r of ROOMS) if (r[0] === lvl && x
 
 /** quality: 0 baja (Lambert, solo color) · 1 media (PBR 512) · 2 alta (PBR 1024) */
 export function buildWorld(scene, quality = 1) {
-  const W = { colliders: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group(), quality, anim: [], hooks: [] };
+  const W = { colliders: [], dynCols: [], phys: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group(), quality, anim: [], hooks: [] };
   scene.add(W.group);
   const pbr = quality >= 1;
 
@@ -108,11 +109,13 @@ export function buildWorld(scene, quality = 1) {
   W.mat = mat; W.tex = tex;
   W.wainsOff = { 1: null, 2: null };
   const D = W.decor = createDecor(W);
+  installContainers(W);
 
   /** Fusiona toda la geometría estática que comparte material: cientos de mallas → una por material. */
   /** zona de una posición: piso 0-3 (el techo pertenece al piso de abajo) u 'o' (exterior, tejado) */
   W.cellOf = (v) => (v.x < -.6 || v.x > 26.6 || v.z < -.6 || v.z > 16.6 || v.y > Y[3] + 3.2) ? 'o' : v.y < -.1 ? '0' : v.y < 3.5 ? '1' : v.y < 7.1 ? '2' : '3';
   const LAYER = (c) => c === 'o' ? 5 : 1 + (+c);
+  W.layerAt = (v) => LAYER(W.cellOf(v));
   /**
    * Oculta (por capas de cámara) lo que no puede verse desde donde está el jugador: su piso, el contiguo solo cerca de la escalera
    * o trampilla que los une, y el exterior desde las plantas con ventanas. Fuera de la casa se ve todo. Devuelve la máscara de capas.
@@ -131,6 +134,37 @@ export function buildWorld(scene, quality = 1) {
       if (L === 3 || (L === 2 && inR(21, 10, 26, 16))) mask |= (1 << 3) | (1 << 4);                                // trampilla del ático
     }
     return mask;
+  };
+  /**
+   * Fusiona por material las mallas de un objeto que se mueve entero (un jarrón, un cajón, una puerta de vitrina),
+   * en el marco local de root: muchas menos llamadas de dibujo. No toca lo que cuelga de otro nodo dinámico
+   * (p. ej. el botín de un cajón) ni libera geometrías (los modelos clonados las comparten).
+   */
+  W.mergeLocal = (root) => {
+    root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), m4 = new THREE.Matrix4(), buckets = new Map();
+    const under = (o) => { for (let q = o.parent; q && q !== root; q = q.parent) if (q.userData.dynamic) return true; return false; };
+    root.traverse(o => {
+      if (o === root || !o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.dynamic || under(o)) return;
+      if (Array.isArray(o.material) || o.morphTargetInfluences || o.children.length || !o.geometry.attributes.position) return;
+      let b = buckets.get(o.material.uuid); if (!b) buckets.set(o.material.uuid, b = { m: o.material, list: [] });
+      b.list.push(o);
+    });
+    let saved = 0;
+    for (const { m, list } of buckets.values()) {
+      if (list.length < 2) continue;
+      const geos = list.map(o => { const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); g.morphAttributes = {}; g.clearGroups(); m4.multiplyMatrices(inv, o.matrixWorld); g.applyMatrix4(m4); return g; });
+      const names = Object.keys(geos[0].attributes).filter(n => geos.every(g => g.attributes[n] && g.attributes[n].itemSize === geos[0].attributes[n].itemSize && g.attributes[n].array.constructor === geos[0].attributes[n].array.constructor));
+      if (!names.includes('position') || !names.includes('normal')) { geos.forEach(g => g.dispose()); continue; }
+      for (const g of geos) for (const n of Object.keys(g.attributes)) if (!names.includes(n)) g.deleteAttribute(n);
+      const merged = mergeGeometries(geos, false); geos.forEach(g => g.dispose()); if (!merged) continue;
+      merged.computeBoundingSphere(); merged.computeBoundingBox();
+      const mesh = new THREE.Mesh(merged, m); mesh.castShadow = list.some(o => o.castShadow); mesh.receiveShadow = list.some(o => o.receiveShadow);
+      mesh.layers.mask = list[0].layers.mask; mesh.renderOrder = list[0].renderOrder; mesh.name = 'merged';
+      for (const o of list) o.parent.remove(o);
+      root.add(mesh); saved += list.length - 1;
+    }
+    return saved;
   };
   W.finalize = () => {
     const buckets = new Map(), drop = [];
@@ -220,11 +254,28 @@ export function buildWorld(scene, quality = 1) {
   };
 
   const floorMat = [mat.floor0, mat.floor1, mat.floor2, mat.floor3];
+  /** rectángulo [x1,z1,x2,z2] menos los huecos: devuelve los trozos que quedan (huecos de escalera en losas y suelos) */
+  W.subRects = (r, holes = []) => {
+    let out = [r];
+    for (const h of holes) {
+      const nx = [];
+      for (const [a, b, c, d] of out) {
+        if (h[0] >= c || h[2] <= a || h[1] >= d || h[3] <= b) { nx.push([a, b, c, d]); continue; }
+        if (h[1] > b) nx.push([a, b, c, h[1]]); if (h[3] < d) nx.push([a, h[3], c, d]);
+        const z1 = Math.max(b, h[1]), z2 = Math.min(d, h[3]);
+        if (h[0] > a) nx.push([a, z1, h[0], z2]); if (h[2] < c) nx.push([h[2], z1, c, z2]);
+      }
+      out = nx;
+    }
+    return out;
+  };
   W.slab = (lvl, x1, z1, x2, z2, o = {}) => {
     const y = Y[lvl];
     const m = [mat.plaster, mat.plaster, floorMat[lvl], lvl === 1 ? mat.plaster : mat.ceiling, mat.plaster, mat.plaster];
-    W.addBox(x1, y - 0.3, z1, x2, y, z2, m, { col: false, cast: false });
-    if (o.walk !== false) W.surfaces.push({ x1, z1, x2, z2, y, lvl });
+    for (const [a, b, c, d] of W.subRects([x1, z1, x2, z2], o.holes)) {
+      W.addBox(a, y - 0.3, b, c, y, d, m, { col: false, cast: false });
+      if (o.walk !== false) W.surfaces.push({ x1: a, z1: b, x2: c, z2: d, y, lvl });
+    }
   };
 
   /* ---------- muros con revestimiento por habitación ---------- */
@@ -321,13 +372,13 @@ export function buildWorld(scene, quality = 1) {
   };
 
   /* ---------- rampas / escaleras ---------- */
-  W.ramp = (lvlBottom, x1, z1, x2, z2, axis, yLow, yHigh, lowAtMin) => {
+  W.ramp = (lvlBottom, x1, z1, x2, z2, axis, yLow, yHigh, lowAtMin, o = {}) => {
     const r = { x1, z1, x2, z2, axis, ya: lowAtMin ? yLow : yHigh, yb: lowAtMin ? yHigh : yLow };
     W.ramps.push(r);
-    D.stairs(r);
+    D.stairs(r, o);
     return r;
   };
-  const rampH = (r, x, z) => {
+  const rampH = W.rampH = (r, x, z) => {
     const t = r.axis === 'x' ? (x - r.x1) / (r.x2 - r.x1) : (z - r.z1) / (r.z2 - r.z1);
     return r.ya + (r.yb - r.ya) * t;
   };
@@ -371,6 +422,17 @@ export function buildWorld(scene, quality = 1) {
           if (m === l) p.x = c.x1 - r; else if (m === rr) p.x = c.x2 + r; else if (m === t) p.z = c.z1 - r; else p.z = c.z2 + r;
         }
       }
+    }
+    // sillas y cajas con física: caja orientada que se mueve
+    for (const c of W.dynCols) {
+      if (!c.on || feet + 0.35 >= c.y1 || feet + h <= c.y0 || Math.abs(p.x - c.x) > 2 || Math.abs(p.z - c.z) > 2) continue;
+      const rx = p.x - c.x, rz = p.z - c.z, lx = rx * c.c - rz * c.s, lz = rx * c.s + rz * c.c; // al marco de la caja
+      const nx = Math.max(-c.hx, Math.min(lx, c.hx)), nz = Math.max(-c.hz, Math.min(lz, c.hz));
+      let dx = lx - nx, dz = lz - nz; const d2 = dx * dx + dz * dz;
+      if (d2 >= r * r) continue;
+      if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; dx *= k; dz *= k; }
+      else { const ex = c.hx - Math.abs(lx), ez = c.hz - Math.abs(lz); if (ex < ez) dx = Math.sign(lx || 1) * (ex + r); else dz = Math.sign(lz || 1) * (ez + r); }
+      p.x += dx * c.c + dz * c.s; p.z += -dx * c.s + dz * c.c; // de vuelta al mundo
     }
   };
   /** línea de visión 2D contra muros/puertas cerradas (se ignoran muebles bajos) */
@@ -438,11 +500,23 @@ export function buildWorld(scene, quality = 1) {
     const sx = f[0] ? d : w, sz = f[1] ? d : w;
     const col = W.col(x - sx / 2, y, z - sz / 2, x + sx / 2, y + h, z + sz / 2);
     const body = D.hide(openType, x, y, z, f, w, d, h);
-    const rec = { id, x, z, lvl, y, face: f, openType, occ: [], pos: new THREE.Vector3(x + f[0] * (d / 2 + 0.7), y + 1, z + f[1] * (d / 2 + 0.7)), inside: new THREE.Vector3(x, y, z), body, col };
+    const rec = { id, x, z, lvl, y, face: f, openType, occ: [], pos: new THREE.Vector3(x + f[0] * (d / 2 + 0.7), y + 1, z + f[1] * (d / 2 + 0.7)), inside: new THREE.Vector3(x, y, z), body, col, leaves: body.userData.leaves || [], dk: 0, dTo: 0, dHold: 0 };
     // yaw de cámara mirando hacia FUERA del armario (en dirección f)
     rec.yaw = Math.atan2(-f[0], -f[1]);
     rec.hp = 0;
     W.hides.push(rec); return rec;
+  };
+
+  /** puertas del escondite: 'pulse' (alguien entra o sale), 'insp' (ELLA lo abre de par en par y mira dentro) */
+  W.hideDoor = (h, mode) => {
+    if (!h.leaves.length) return;
+    if (mode === 'insp') { h.dTo = 1; h.dHold = 1.9; } else { h.dTo = Math.max(h.dTo, .55); h.dHold = Math.max(h.dHold, .35); }
+    if (!h.anim) { h.anim = true; W.anim.push(h.animF = (dt) => {
+      if (h.dHold > 0) h.dHold -= dt; else h.dTo = 0;
+      const sp = h.dTo > h.dk ? (h.dTo >= 1 ? 5 : 3.2) : 2.2; h.dk += Math.sign(h.dTo - h.dk) * Math.min(Math.abs(h.dTo - h.dk), dt * sp);
+      for (const l of h.leaves) l.rotation.y = l.userData.k * h.dk * 1.55;
+      if (h.dk <= 0 && h.dTo === 0) { h.anim = false; W.anim.splice(W.anim.indexOf(h.animF), 1); }
+    }); }
   };
 
   /* ---------- NAV ---------- */
@@ -488,8 +562,8 @@ export function buildWorld(scene, quality = 1) {
     if (!portalAt.size) for (const p of W.portals) {
       const a = nid(p.a.L, ix(p.a.x), iz(p.a.z)), b = nid(p.b.L, ix(p.b.x), iz(p.b.z));
       if (!portalAt.has(a)) portalAt.set(a, []); if (!portalAt.has(b)) portalAt.set(b, []);
-      portalAt.get(a).push({ to: b, cost: p.cost, via: p.via.map(v => ({ x: v[0], z: v[1], L: p.b.L })).concat([{ x: p.b.x, z: p.b.z, L: p.b.L }]) });
-      portalAt.get(b).push({ to: a, cost: p.cost, via: p.via.slice().reverse().map(v => ({ x: v[0], z: v[1], L: p.a.L })).concat([{ x: p.a.x, z: p.a.z, L: p.a.L }]) });
+      portalAt.get(a).push({ to: b, cost: p.cost, via: p.via.map(v => ({ x: v[0], z: v[1], L: p.b.L, v: 1 })).concat([{ x: p.b.x, z: p.b.z, L: p.b.L, v: 1 }]) });
+      portalAt.get(b).push({ to: a, cost: p.cost, via: p.via.slice().reverse().map(v => ({ x: v[0], z: v[1], L: p.a.L, v: 1 })).concat([{ x: p.a.x, z: p.a.z, L: p.a.L, v: 1 }]) });
     }
     const start = nid(sL, s[0], s[1]), goal = nid(gL, g[0], g[1]);
     const gScore = new Map([[start, 0]]), came = new Map(), closed = new Set();
@@ -515,7 +589,7 @@ export function buildWorld(scene, quality = 1) {
     }
     if (!came.has(goal) && start !== goal) return null;
     const out = []; let n = goal;
-    while (n !== start) { const c = came.get(n); if (c.via) for (let k = c.via.length - 1; k >= 0; k--) out.push(c.via[k]); const [L, i, j] = dec(n); out.push({ x: cx(i), z: cz(j), L }); n = c.from; }
+    while (n !== start) { const c = came.get(n); const [L, i, j] = dec(n); out.push({ x: cx(i), z: cz(j), L }); if (c.via) for (let k = c.via.length - 1; k >= 0; k--) out.push(c.via[k]); n = c.from; } // (se invierte: el tramo de escalera va ANTES de la celda de llegada)
     return out.reverse();
   };
 

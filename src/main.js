@@ -1,7 +1,7 @@
 import { Game } from './game.js';
 import { installLoop } from './loop.js';
 import { Net, COLORS } from './net.js';
-import { toggleFullscreen, isNative } from './mobile.js';
+import { toggleFullscreen, isNative, gpuTier } from './mobile.js';
 import { Assets } from './assets.js';
 
 installLoop(Game);
@@ -14,16 +14,21 @@ const show = (id) => { for (const s of ['menu', 'mp', 'how', 'set', 'pause', 'en
 const saved = JSON.parse(localStorage.getItem('ashgrove') || '{}');
 if (saved.name) $('pname').value = saved.name;
 if (saved.diff != null) $('diff').value = saved.diff;
-// calidad automática la primera vez: móviles en Baja (prioriza 60 fps), PC en Media
-if (saved.quality == null) saved.quality = game.mobile.isTouch ? 0 : 1;
-if (saved.v !== 2 && game.mobile.isTouch) saved.quality = 0; // migración: los ajustes viejos de móvil pasan a Baja una vez
-saved.v = 2;
+// calidad automática la primera vez: en móvil según la GPU (un POCO X7 Pro con Mali-G720 va en Alta), en PC Media.
+// Los ajustes de antes (v2) se vuelven a detectar una vez; después se respeta lo que elijas.
+const gpu = gpuTier(game.R);
+if (saved.quality == null || (saved.v !== 3 && game.mobile.isTouch)) {
+  saved.quality = game.mobile.isTouch ? gpu.tier : 1; saved.auto = true;
+  if (game.mobile.isTouch) saved.dynres = true;
+}
+saved.v = 3;
+{ const el = $('qAuto'); if (el) el.textContent = gpu.name ? `GPU: ${gpu.name.replace(/\(TM\)|ANGLE \(|\)$/g, '').slice(0, 60)}${saved.auto ? ' · calidad elegida automáticamente' : ''}` : ''; }
 for (const [k, id] of [['vol', 'sVol'], ['sens', 'sSens'], ['quality', 'sQual']]) if (saved[k] != null) $(id).value = saved[k];
 $('sFlash').checked = !!saved.reduce; $('sSubs').checked = saved.subs !== false;
 $('sDyn').checked = saved.dynres !== false; $('sVib').checked = saved.vibrate !== false; $('sFps').checked = !!saved.fps;
 function applySet() {
   const s = { vol: +$('sVol').value, sens: +$('sSens').value, quality: +$('sQual').value, reduce: $('sFlash').checked, subs: $('sSubs').checked, dynres: $('sDyn').checked, vibrate: $('sVib').checked, fps: $('sFps').checked };
-  game.applySettings(s); game.showFps = s.fps; $('fps').textContent = '';
+  game.applySettings(s); game.showFps = s.fps; $('fps').textContent = ''; game.autoQ = !!saved.auto;
   document.body.classList.toggle('lq', s.quality === 0);
   localStorage.setItem('ashgrove', JSON.stringify({ ...saved, ...s, name: $('pname').value, diff: $('diff').value }));
   if (!game.running && !game.loading) preload(s.quality);
@@ -31,7 +36,14 @@ function applySet() {
 /** precarga en el menú los modelos y texturas de la calidad elegida, para que la partida empiece al instante */
 function preload(q) { Assets.load(q, game.R).catch(() => {}); }
 Assets.listeners.add((p) => { const el = $('preload'); if (el) el.textContent = p < 1 ? `Preparando la casa… ${Math.round(p * 100)}%` : ''; });
-['sVol', 'sSens', 'sQual', 'sFlash', 'sSubs', 'sDyn', 'sVib', 'sFps'].forEach(id => $(id).addEventListener('input', applySet)); applySet();
+['sVol', 'sSens', 'sQual', 'sFlash', 'sSubs', 'sDyn', 'sVib', 'sFps'].forEach(id => $(id).addEventListener('input', applySet));
+$('sQual').addEventListener('input', () => { saved.auto = false; applySet(); }); // elegida a mano: ya no se ajusta sola
+applySet();
+// respaldo: si con la resolución dinámica al mínimo sigue por debajo de 40 fps, baja un nivel de calidad
+game.onLowFps = () => {
+  const q = +$('sQual').value; if (q <= 0) return;
+  $('sQual').value = q - 1; applySet(); game.say(`Calidad ajustada a ${['Baja', 'Media'][q - 1]} para que vaya más fluido.`, 'sys', 4000);
+};
 
 // grano de película: una textura de ruido generada una sola vez
 { const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), d = x.createImageData(128, 128); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); $('grain').style.backgroundImage = `url(${c.toDataURL()})`; }

@@ -300,11 +300,31 @@ export function createDecor(W) {
   };
 
   /* ---------- escaleras: peldaños, contrahuellas, zancas y bajo-escalera ---------- */
-  D.stairs = (r) => {
+  D.stairs = (r, o = {}) => {
     const ax = r.axis, len = ax === 'x' ? r.x2 - r.x1 : r.z2 - r.z1, wid = ax === 'x' ? r.z2 - r.z1 : r.x2 - r.x1;
-    const lowAtMin = r.ya < r.yb, y0 = Math.min(r.ya, r.yb), rise = Math.abs(r.yb - r.ya), n = Math.round(rise / .18), th = rise / n, tr = len / n;
+    const lowAtMin = r.ya < r.yb, y0 = Math.min(r.ya, r.yb), rise = Math.abs(r.yb - r.ya), n = Math.round(rise / (o.open ? .2 : .18)), th = rise / n, tr = len / n;
     const g = add(new THREE.Group());
-    const at = (u, v, y) => ax === 'x' ? [r.x1 + u, y, r.z1 + v] : [r.z1 + v, y, r.x1 + u]; // u a lo largo, v a lo ancho
+    const at = (u, v, y) => ax === 'x' ? [r.x1 + u, y, r.z1 + v] : [r.x1 + v, y, r.z1 + u]; // u a lo largo, v a lo ancho
+    const L = Math.hypot(len, rise), ang = Math.atan2(rise, len) * (lowAtMin ? 1 : -1);
+    const tilt = (me) => { if (ax === 'x') me.rotation.z = ang; else me.rotation.x = -ang; return me; };
+    const hAt = (u) => y0 + rise * (lowAtMin ? u / len : 1 - u / len);
+    if (o.open) {
+      // escalera de buhardilla: peldaños abiertos entre dos zancas gruesas y pasamanos a ambos lados
+      const wood = W.pm('worn_planks', { color: 0x9a8268 }), dw = wid - .1;
+      for (let i = 0; i < n; i++) {
+        const k = lowAtMin ? i : n - 1 - i, [px, , pz] = at((k + .5) * tr, wid / 2, 0), ytop = y0 + (i + 1) * th;
+        mesh(ax === 'x' ? box(.27, .045, dw) : box(dw, .045, .27), wood, px, ytop - .022, pz, g);
+        const [cx, , cz] = at((k + .5) * tr + (lowAtMin ? .1 : -.1), wid / 2, 0); // listón de refuerzo bajo el peldaño
+        mesh(ax === 'x' ? box(.04, .04, dw) : box(dw, .04, .04), M.dark, cx, ytop - .065, cz, g);
+      }
+      for (const v of [.03, wid - .03]) { const [sx, , sz] = at(len / 2, v, 0); tilt(mesh(ax === 'x' ? box(L + .12, .26, .06) : box(.06, .26, L + .12), wood, sx, y0 + rise / 2 - .02, sz, g)); }
+      for (const v of [-.035, wid + .035]) {
+        const p0 = at(0, v, y0 + .92), p1 = at(len, v, y0 + rise + .92);
+        mesh(tube([p0, at(len * .5, v, hAt(len * .5) + .92), p1], .024, 12, 8), M.dark, 0, 0, 0, g);
+        for (const u of [.12, len * .36, len * .66, len - .12]) { const hb = hAt(u), [qx, , qz] = at(u, v, 0); mesh(cyl(.018, .018, .92, 8), M.dark, qx, hb + .46, qz, g); }
+      }
+      return g;
+    }
     for (let i = 0; i < n; i++) {
       const k = lowAtMin ? i : n - 1 - i, u = (k + .5) * tr, ytop = y0 + (i + 1) * th;
       const [px, , pz] = at(u, wid / 2, 0);
@@ -314,15 +334,13 @@ export function createDecor(W) {
       mesh(ax === 'x' ? box(.02, th, wid - .02) : box(wid - .02, th, .02), M.paintW, rx, ytop - th / 2 - .02, rz, g);
     }
     // bajo-escalera inclinado (yeso) y zancas laterales de madera
-    const L = Math.hypot(len, rise), ang = Math.atan2(rise, len) * (lowAtMin ? 1 : -1);
     for (const v of [0, wid]) {
       const [sx, , sz] = at(len / 2, v === 0 ? .03 : wid - .03, 0);
-      const st = mesh(ax === 'x' ? box(L + .1, .3, .05) : box(.05, .3, L + .1), M.dark, sx, y0 + rise / 2 - .05, sz, g);
-      if (ax === 'x') st.rotation.z = ang; else st.rotation.x = -ang;
+      tilt(mesh(ax === 'x' ? box(L + .1, .3, .05) : box(.05, .3, L + .1), M.dark, sx, y0 + rise / 2 - .05, sz, g));
     }
     const [ux, , uz] = at(len / 2, wid / 2, 0);
-    const under = mesh(ax === 'x' ? box(L, .05, wid) : box(wid, .05, L), M.plaster, ux, y0 + rise / 2 - .32, uz, g);
-    if (ax === 'x') under.rotation.z = ang; else under.rotation.x = -ang;
+    tilt(mesh(ax === 'x' ? box(L, .05, wid) : box(wid, .05, L), M.plaster, ux, y0 + rise / 2 - .32, uz, g));
+    return g;
   };
   /** barandilla: pasamanos con balaustres torneados entre dos puntos (y0 a y1 = alturas del suelo en cada extremo) */
   D.rail = (x1, z1, b1, x2, z2, b2, h = .95) => {
@@ -360,19 +378,24 @@ export function createDecor(W) {
     // interior oscuro
     mesh(box(w - .07, h - bh - .15, .01), M.inside, 0, bh + (h - bh - .1) / 2, d / 2 - .06, g);
     const dw = (w - .06) / 2, dh = h - bh - .14, dy = bh + .03 + dh / 2;
+    g.userData.leaves = [];
     for (const k of [-1, 1]) {
-      const cx = k * (dw / 2 + .005), z0 = d / 2 - .01;
-      mesh(box(.07, dh, .025), m, cx - dw / 2 + .035, dy, z0, g); mesh(box(.07, dh, .025), m, cx + dw / 2 - .035, dy, z0, g);
-      for (const yy of [bh + .03 + .04, dy - .02, bh + .03 + dh - .04]) mesh(box(dw - .14, .08, .025), m, cx, yy, z0, g);
+      // cada hoja cuelga de su bisagra (canto exterior) para abrirse al entrar, salir o cuando ELLA registra el armario
+      const cx = k * (dw / 2 + .005), z0 = d / 2 - .01, hx = k * (dw + .005);
+      const leaf = new THREE.Group(); leaf.position.set(hx, 0, z0); g.add(leaf); leaf.userData.k = k;
+      const lm = (geo, mm, x, y, z, o) => mesh(geo, mm, x - hx, y, z - z0, leaf, o);
+      lm(box(.07, dh, .025), m, cx - dw / 2 + .035, dy, z0); lm(box(.07, dh, .025), m, cx + dw / 2 - .035, dy, z0);
+      for (const yy of [bh + .03 + .04, dy - .02, bh + .03 + dh - .04]) lm(box(dw - .14, .08, .025), m, cx, yy, z0);
       // panel inferior elevado
-      mesh(box(dw - .16, dh / 2 - .14, .018), m, cx, bh + .03 + .08 + (dh / 2 - .14) / 2 + .01, z0, g);
+      lm(box(dw - .16, dh / 2 - .14, .018), m, cx, bh + .03 + .08 + (dh / 2 - .14) / 2 + .01, z0);
       // lamas superiores inclinadas (o panel liso en la alacena)
       const ly0 = dy + .03, ly1 = bh + .03 + dh - .08;
-      if (plain) mesh(box(dw - .16, ly1 - ly0, .018), m, cx, (ly0 + ly1) / 2, z0, g);
-      else for (let yy = ly0 + .025; yy < ly1 - .01; yy += .045) mesh(box(dw - .15, .036, .008), m, cx, yy, z0, g, { rx: -.6 });
+      if (plain) lm(box(dw - .16, ly1 - ly0, .018), m, cx, (ly0 + ly1) / 2, z0);
+      else for (let yy = ly0 + .025; yy < ly1 - .01; yy += .045) lm(box(dw - .15, .036, .008), m, cx, yy, z0, { rx: -.6 });
       // tirador y bocallave
-      mesh(lathe([[.001, 0], [.014, .004], [.016, .012], [.008, .02], [.012, .03], [.001, .034]], 10), M.brass, cx - k * (dw / 2 - .1), dy, z0 + .012, g, { rx: Math.PI / 2 });
-      if (k < 0) mesh(box(.016, .035, .004), M.oldBrass, cx + dw / 2 - .02, dy - .1, z0 + .014, g);
+      lm(lathe([[.001, 0], [.014, .004], [.016, .012], [.008, .02], [.012, .03], [.001, .034]], 10), M.brass, cx - k * (dw / 2 - .1), dy, z0 + .012, { rx: Math.PI / 2 });
+      if (k < 0) lm(box(.016, .035, .004), M.oldBrass, cx + dw / 2 - .02, dy - .1, z0 + .014);
+      bake(leaf); leaf.userData.dynamic = true; g.userData.leaves.push(leaf);
     }
   };
 

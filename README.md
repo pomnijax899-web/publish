@@ -18,6 +18,15 @@ Cuida de **Mishi**, la gatita de una casa semi-abandonada. Cumple sus encargos a
 - **Audio real generado con ElevenLabs**: voz grave de Mishi (28 frases), gritos de dolor y de muerte de los personajes (hombre/mujer, se oyen en multijugador), rugidos, chillidos, maullidos, bufidos, truenos, lluvia, portazos… (la síntesis Web Audio queda como respaldo).
 - Dificultades: Fácil / Normal / Pesadilla / Locura. Dos finales: **apaciguar con el ritual** o **huir**.
 
+## Novedades v4
+- **Todo se puede registrar**: unos 30 muebles se abren con animación (vitrinas, cómodas, cajoneras, mesitas, armarios, baúles, cajas, el horno…), con crujido de bisagra, cajones que se deslizan y golpe al cerrar. Los armarios-escondite abren sus puertas al entrar y salir, y cuando el monstruo los registra.
+- **Botín al azar en cada partida** (igual para todos los jugadores de la sala): pilas, **vendas** (curan 1 de vida), canicas para lanzar, notas y algún susto. Las pistas de la historia siguen en su sitio.
+- **Escalera real al ático**: se acabó la escalera de mano que teletransportaba. Hay una escalera plegable de verdad por la trampilla abierta, se sube y se baja andando, Mishi y el monstruo también la usan, y desde arriba se ve la planta de abajo por el hueco. Las tres escaleras se revisaron para no atascarse ni dar saltitos al bajar, también con pocos fps.
+- **Físicas reales** (cannon-es): jarrones, botellas, libros, latas, platos, ollas, cajas y sillas caen, ruedan y se empujan al pasar. El monstruo los derriba. La cerámica y el vidrio se rompen en pedazos con un golpe fuerte.
+- **Distraer a Mishi**: toma un jarrón, lánzalo lejos y el ruido la atrae. Irá a olfatear y dejará de perseguirte un rato. Si lo repites muy seguido, le hace menos caso; si te ve lanzarlo o le cae cerca, se enoja. El monstruo va a investigar los ruidos.
+- **Sonidos nuevos con ElevenLabs**: bisagras, cajones, tapas, roturas de cerámica y vidrio, golpes, sillas que caen, latas, ratas.
+- **Calidad automática según la GPU del móvil**: Mali-G7xx/Immortalis, Adreno 7xx, Xclipse y Apple van a Alta con resolución dinámica; si en los primeros segundos no aguanta, baja un nivel solo. Lo que elijas a mano en Ajustes se respeta.
+
 ## Realismo (v3)
 - **Muebles y objetos reales escaneados/modelados** (Poly Haven, CC0): sillas, mesas, sofás, camas, armarios, cómodas, estanterías, cocina eléctrica, relojes de pie y de repisa, candelabros, lámparas de aceite, arañas de luces, baúl, rueca, espejos, marcos, jarrones… colocados habitación por habitación.
 - **Superficies PBR** (color + normal + rugosidad/AO): tarimas y parqué gastados, papel pintado, zócalos, piedra, ladrillo, tierra, tejas.
@@ -36,9 +45,9 @@ Cuida de **Mishi**, la gatita de una casa semi-abandonada. Cumple sus encargos a
 - Los fps reales dependen del dispositivo; con "Mostrar fps" en Ajustes se ven en pantalla.
 
 ## Controles
-**PC:** WASD mover · Shift correr · C agacharse · E interactuar/esconderse · F linterna · U luz UV · Q lanzar objeto · Tab diario · Espacio contener respiración · Esc pausa.
+**PC:** WASD mover · Shift correr · C agacharse · E interactuar / abrir y cerrar muebles / tomar y soltar objetos / esconderse · F linterna · U luz UV · Q lanzar lo que llevas en la mano (mantén para cargar más fuerza; sin nada en la mano lanza una piedra) · H usar venda · Tab diario · Espacio contener respiración · Esc pausa.
 
-**Móvil / APK:** pulgar izquierdo en cualquier parte de la mitad izquierda = joystick (al tope = correr), arrastrar a la derecha = mirar, botón grande ✋ = la acción disponible (mantener para levantar a un compañero o el ritual), botones de agacharse, correr, linterna, UV, lanzar, diario y pausa. Pantalla completa y horizontal automáticas; vibración al recibir daño.
+**Móvil / APK:** pulgar izquierdo en cualquier parte de la mitad izquierda = joystick (al tope = correr), arrastrar a la derecha = mirar, botón grande ✋ = la acción disponible (abrir, tomar, soltar; mantener para levantar a un compañero o el ritual), botón 🎯 lanzar (mantenlo para cargar y suéltalo para lanzar), 🩹 venda (aparece cuando estás herido), botones de agacharse, correr, linterna, UV, diario y pausa. Pantalla completa y horizontal automáticas; vibración al recibir daño.
 
 ## Multijugador
 El anfitrión crea la sala y comparte el código de 5 letras; el anfitrión simula a Mishi/monstruo (si se va, termina la partida). Usa el broker público de PeerJS y STUN; redes con NAT estricto pueden requerir TURN. La web y la APK pueden jugar juntas.

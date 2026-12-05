@@ -112,6 +112,8 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
 #tUV{right:calc(200px + var(--sr));bottom:calc(58px + var(--sb))}
 #tThrow{right:calc(118px + var(--sr));bottom:calc(178px + var(--sb))}
 #tBreath{right:calc(128px + var(--sr));bottom:calc(20px + var(--sb))}
+#tThrow.held{border-color:#ffd27a;color:#ffd27a;box-shadow:0 0 calc(4px + 18px * var(--chg,0)) rgba(255,190,90,calc(.25 + .6 * var(--chg,0)))}
+#tBand{right:calc(196px + var(--sr));bottom:calc(146px + var(--sb));color:#ffb0a0;border-color:#c66}
 #tTop{position:absolute;top:max(8px,env(safe-area-inset-top));right:calc(10px + var(--sr));display:flex;gap:8px}
 .tb.sm{position:static;width:42px;height:42px}
 body.touch #bars{top:calc(34px + env(safe-area-inset-top));bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:auto;display:grid;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:74px;column-gap:12px;font-size:9px}
@@ -165,7 +167,7 @@ body.touch .keys{grid-template-columns:repeat(3,58px)}
 <div id="how" class="screen hidden">
   <div class="panel"><h3>Cómo jugar</h3>
   <p>Mishi es una gatita muy querida… y muy sensible. Cuida de ella: cumple sus encargos antes de que se desespere. Si se enoja, cambia. Y si se enoja del todo…</p>
-  <p><kbd>WASD</kbd> moverse · <kbd>Shift</kbd> correr (gasta estamina y hace ruido) · <kbd>C</kbd> agacharse (silencio) · <kbd>E</kbd> interactuar / esconderse · <kbd>F</kbd> linterna · <kbd>U</kbd> luz UV · <kbd>Q</kbd> lanzar objeto (distracción) · <kbd>Tab</kbd> diario · <kbd>Espacio</kbd> contener la respiración (escondido) · <kbd>Esc</kbd> pausa.</p>
+  <p><kbd>WASD</kbd> moverse · <kbd>Shift</kbd> correr (gasta estamina y hace ruido) · <kbd>C</kbd> agacharse (silencio) · <kbd>E</kbd> interactuar / abrir cajones y vitrinas / tomar o soltar objetos / esconderse · <kbd>F</kbd> linterna · <kbd>U</kbd> luz UV · <kbd>Q</kbd> lanzar lo que llevas (mantén para más fuerza; sin nada, lanza una piedra) · <kbd>H</kbd> usar venda · <kbd>Tab</kbd> diario · <kbd>Espacio</kbd> contener la respiración (escondido) · <kbd>Esc</kbd> pausa.</p>
   <p>Todo hace ruido. El ruido enfurece a Mishi y la atrae. Resuelve acertijos, busca llaves y notas; usa armarios y camas para esconderte cuando se transforme. Mantén sus tareas al día: cuanto más tarda, más se desespera.</p>
   <p>Si se transforma, apúntale con la <b>luz UV</b>: la aturde unos segundos (tarda en recargarse). Correr cansa: si te agotas, jadeas y te oye.</p>
   <p>En multijugador el anfitrión crea una sala y comparte el código de 5 letras. Si un compañero cae, mantén <kbd>E</kbd> sobre él para levantarlo. Todos oyen los gritos de los demás.</p>
@@ -177,7 +179,7 @@ body.touch .keys{grid-template-columns:repeat(3,58px)}
   <div class="panel"><h3>Ajustes</h3>
   <p><label>Volumen <input type="range" id="sVol" min="0" max="1" step=".05" value=".9"></label></p>
   <p><label>Sensibilidad <input type="range" id="sSens" min=".3" max="2.5" step=".1" value="1"></label></p>
-  <p><label>Calidad <select id="sQual"><option value="0">Baja (móviles, máxima fluidez)</option><option value="1" selected>Media</option><option value="2">Alta (sombras y relieve)</option></select></label></p>
+  <p><label>Calidad <select id="sQual"><option value="0">Baja (móviles, máxima fluidez)</option><option value="1" selected>Media</option><option value="2">Alta (sombras y relieve)</option></select></label><br><small id="qAuto" style="opacity:.6"></small></p>
   <p><label><input type="checkbox" id="sDyn" checked> Resolución dinámica (mantiene ~60 fps)</label></p>
   <p><label><input type="checkbox" id="sVib" checked> Vibración (móvil)</label></p>
   <p><label><input type="checkbox" id="sFps"> Mostrar fps</label></p>

@@ -10,6 +10,8 @@ import { COLORS } from './net.js';
 import { Assets } from './assets.js';
 import { makeIcons } from './items.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { NOTES } from './containers.js';
+import { createPhysics } from './physics.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -28,8 +30,9 @@ const TASKS = [
   { id: 'agua', item: 'agua', ch: 5, name: 'agua fresca', say: ['Sed... tengo sed...', 'Agua... o sangre... me da igual...', 'Tráeme algo... para beber...'] },
 ];
 const NAMES = { llave_roja: 'Llave roja', fusible: 'Fusible', llave_jardin: 'Llave del jardín', llave_biblioteca: 'Llave de biblioteca', llave_maestra: 'Llave maestra', leche: 'Leche', manta: 'Manta', cepillo: 'Cepillo', pelota: 'Pelota de lana', agua: 'Agua', pala: 'Pala', linterna_uv: 'Luz UV', reliq_luna: 'Reliquia: Luna', reliq_hogar: 'Reliquia: Hogar', reliq_sangre: 'Reliquia: Sangre', reliq_hueso: 'Reliquia: Hueso' };
+const LOOT_TXT = { pilas: 'Tomar las pilas', venda: 'Tomar la venda', lanzable: 'Tomar las canicas', nota: 'Leer la nota' };
 const CHAPTERS = ['', 'La llegada', 'Sin luz', 'Planta alta', 'El ático', 'El jardín', 'El ritual'];
-const POI = [[12, 4, 1], [4, 4, 1], [21, 4, 1], [12, 9, 1], [4.5, 12.5, 1], [11, 13, 1], [16, 12, 1], [23.5, 13, 1], [6, 13, 0], [11, 13, 0], [4, 4, 2], [12, 4, 2], [21, 4, 2], [13, 9, 2], [3, 13, 2], [9.5, 13, 2], [23.5, 13, 2], [23.5, 13, 3], [14, 25, 1], [14, 40, 1], [6, 30, 1], [24, 22, 1]];
+const POI = [[12, 4, 1], [4, 4, 1], [21, 4, 1], [12, 9, 1], [4.5, 12.5, 1], [11, 13, 1], [16, 12, 1], [23.5, 13, 1], [6, 13, 0], [11, 13, 0], [4, 4, 2], [12, 4, 2], [21, 4, 2], [13, 9, 2], [3, 13, 2], [9.5, 13, 2], [22.4, 12.6, 2], [22.6, 13.4, 3], [14, 25, 1], [14, 40, 1], [6, 30, 1], [24, 22, 1]];
 
 export class Game {
   constructor(canvas) {
@@ -93,7 +96,8 @@ export class Game {
     this.amb = new THREE.AmbientLight(0x3a3f55, q ? 0.55 : 0.7); this.scene.add(this.amb); this.hemi = new THREE.HemisphereLight(0x303850, 0x120808, 0.3); this.scene.add(this.hemi);
     // reflejos suaves para metales, vidrio y cerámica (calidad media/alta)
     if (q >= 1) { if (!this.envTex) { const pm = new THREE.PMREMGenerator(this.R); this.envTex = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose(); } this.scene.environment = this.envTex; this.scene.environmentIntensity = .16; }
-    this.W = buildWorld(this.scene, q); this.I = buildHouse(this.W, mulberry32(seed + 7));
+    this.W = buildWorld(this.scene, q); this.I = buildHouse(this.W, mulberry32(seed + 7), mulberry32(seed + 13));
+    this.W.cont.sfx = (p, what) => this.audio.furn(p.sfxKind, what, this.W.cont.handle(p, new V3()));
     try { this.icons = makeIcons(this.R, this.W, Object.keys(NAMES), this.envTex); } catch (e) { this.icons = {}; }
     this.scene.add(this.cam);
     // linterna (sombras solo en calidad media/alta)
@@ -103,11 +107,12 @@ export class Game {
     this.pool = Array.from({ length: q ? 4 : 2 }, () => { const l = new THREE.PointLight(0xffc27a, 0, 15, 1.8); this.scene.add(l); return l; });
     this.cr = makeCreature(q); this.scene.add(this.cr.root);
     this.fx = createFx(this);
+    this.ph = createPhysics(this); this.phyT = 0;
     // estado
-    this.S = { inv: new Set(), done: {}, F: {}, taken: new Set(), anger: 4, taskT: 0, said: 0, journal: [], read: new Set(), time: 0, throwables: 3, transform: 0, endT: 0, pet: 0 };
+    this.S = { inv: new Set(), done: {}, F: {}, taken: new Set(), anger: 4, taskT: 0, said: 0, journal: [], read: new Set(), time: 0, throwables: 3, vendas: 0, transform: 0, endT: 0, pet: 0 };
     this.S.sackIdx = Math.floor(this.rng() * 3);
     this.W.S = this.S; // los muebles reaccionan al estado (cajones, caja fuerte, reliquias en el altar…)
-    this.P = { pos: new V3(12, 0, 3.2), vy: 0, yaw: 0, pitch: 0, crouch: 0, hp: 2, down: false, hidden: null, breath: 100, holding: false, flashOn: true, uv: false, bat: 100, bob: 0, stepD: 0, vel: new V3(), hurt: 0, shake: 0, revT: 0, stam: 100, tired: false, recoil: 0, jump: null, fov: 72, voice: myIdx % 2 };
+    this.P = { pos: new V3(12, 0, 3.2), vy: 0, yaw: 0, pitch: 0, crouch: 0, hp: 2, down: false, hidden: null, breath: 100, holding: false, flashOn: true, uv: false, bat: 100, bob: 0, stepD: 0, vel: new V3(), hurt: 0, shake: 0, revT: 0, stam: 100, tired: false, recoil: 0, jump: null, fov: 72, voice: myIdx % 2, charge: 0 };
     this.P.pos.y = 0; this.P.pos.z = 3.2;
     this.remote = new Map();
     this.players = players || [{ idx: 0, name: 'Tú', color: COLORS[0] }];
@@ -145,7 +150,7 @@ export class Game {
   hudSet(on) { $('hud').classList.toggle('hidden', !on); }
 
   /* ============ INPUT ============ */
-  lock() { if (!this.touchMode) this.canvas.requestPointerLock?.(); }
+  lock() { if (this.touchMode) return; try { const r = this.canvas.requestPointerLock?.(); r?.catch?.(() => { }); } catch (e) { } } // sin gesto del usuario el navegador lo rechaza: se reintenta al hacer clic
   bindInput() {
     addEventListener('keydown', (e) => {
       if (!this.running) return;
@@ -156,10 +161,11 @@ export class Game {
       if (e.code === 'KeyF' && !this.P.down) { this.P.flashOn = !this.P.flashOn; this.P.uv = false; this.audio.click(); }
       if (e.code === 'KeyU' && this.S.inv.has('linterna_uv')) { this.P.uv = !this.P.uv; this.P.flashOn = true; this.audio.click(); }
       if (e.code === 'KeyE') this.interact();
-      if (e.code === 'KeyQ') this.throwObj();
+      if (e.code === 'KeyQ' && !e.repeat) this.qDown();
+      if (e.code === 'KeyH') this.useBandage();
       if (e.code === 'Space') e.preventDefault();
     });
-    addEventListener('keyup', (e) => { this.keys[e.code] = false; if (e.code === 'KeyE') this.P.revT = 0; });
+    addEventListener('keyup', (e) => { this.keys[e.code] = false; if (e.code === 'KeyE' && this.P) this.P.revT = 0; if (e.code === 'KeyQ' && this.running) this.qUp(); });
     addEventListener('mousemove', (e) => { if (document.pointerLockElement === this.canvas && !this.paused) { this.look.dx += e.movementX; this.look.dy += e.movementY; } });
     this.canvas.addEventListener('click', () => { if (this.running && !this.paused && !this.modalOpen) this.lock(); });
     document.addEventListener('pointerlockchange', () => { if (this.running && !document.pointerLockElement && !this.modalOpen && !this.journalOpen && !this.ended && !this.touchMode) this.setPause(true); });
@@ -199,11 +205,17 @@ export class Game {
       case 'got': if (ev.id === 'pala') S.inv.add('pala'); else S.inv.add(ev.id); if (!local && NAMES[ev.id]) this.say(`Un compañero encontró: ${NAMES[ev.id]}`); this.updateInv(); break;
       case 'give': S.done[ev.id] = true; const t = TASKS.find(x => x.id === ev.id); if (t) S.inv.delete(t.item); S.taskT = 0; S.said = 0; this.updateInv();
         if (this.isHost) { S.anger = Math.max(0, S.anger - (this.monster ? 0 : 38)); } this.updateObjective(); break;
-      case 'hide': { const h = this.W.hides.find(x => x.id === ev.id); if (h) { h.occ = h.occ.filter(i => i !== ev.idx); if (ev.on) h.occ.push(ev.idx); } const r = this.remote.get(ev.idx); if (r) r.hid = ev.on; break; }
+      case 'hide': { const h = this.W.hides.find(x => x.id === ev.id); if (h) { h.occ = h.occ.filter(i => i !== ev.idx); if (ev.on) h.occ.push(ev.idx); this.W.hideDoor(h, 'pulse'); } const r = this.remote.get(ev.idx); if (r) r.hid = ev.on; break; }
       case 'revive': if (ev.idx === this.myIdx) this.revive(); else { const r = this.remote.get(ev.idx); if (r) r.down = false; } break;
       case 'solve': S.F[ev.k] = true; this.updateObjective(); break;
       case 'end': this.finish(ev.kind); break;
       case 'ritual': S.F.ritual = ev.v; break;
+      case 'open': { const C = this.W.cont, p = C.parts[ev.id]; if (!p) break; C.set(ev.id, ev.v); if (ev.v && p.loot?.type === 'susto' && !p.loot.done) this.scare(p, local); break; }
+      case 'loot': { const p = this.W.cont.parts[ev.id]; if (p?.loot) { p.loot.taken = true; if (p.loot.mesh) p.loot.mesh.visible = false; } break; }
+      case 'hdoor': { const h = this.W.hides.find(x => x.id === ev.id); if (h) this.W.hideDoor(h, ev.m); break; }
+      case 'grab': this.ph?.grab(ev.id, ev.by); break;
+      case 'throw': this.ph?.release(ev.id, ev.p, ev.v, ev.w, ev.by); if (this.isHost || !this.net) this.sawThrow(ev); break;
+      case 'break': this.ph?.breakItem(ev.id, ev.p, ev.v); break;
     }
   }
   onNet(m) {
@@ -211,7 +223,8 @@ export class Game {
     if (m.t === 'p') { const r = this.remote.get(m.i); if (r) { r.tx = m.x; r.ty = m.y; r.tz = m.z; r.yaw = m.yaw; r.fl = m.fl; r.down = m.dn; r.hid = m.hid; r.crouch = m.cr; } }
     else if (m.t === 'ev') this.apply(m, false);
     else if (m.t === 'cat') { const K = this.K; K.net = m; this.S.anger = m.a; this.S.transform = m.tr; this.S.taskT = m.tt; }
-    else if (m.t === 'noise' && this.isHost) this.hear(m.x, m.z, m.l, m.v, true);
+    else if (m.t === 'noise' && this.isHost) this.hear(m.x, m.z, m.l, m.v, true, m.k);
+    else if (m.t === 'phy' && !this.isHost) this.ph?.applyNet(m.b);
     else if (m.t === 'anger' && this.isHost) this.S.anger = clamp(this.S.anger + m.v, 0, 100);
     else if (m.t === 'say') { this.speakCat(m.text, m.depth, m.key); }
     else if (m.t === 'hit') { if (m.idx === this.myIdx) this.hurt(m.dmg, m.src); }
@@ -233,16 +246,25 @@ export class Game {
   bsfx(k, p) { this.sfx(k, p); if (this.net && this.isHost) this.net.send({ t: 'sfx', k, x: p.x, y: p.y, z: p.z }); }
   addAnger(v) { if (this.isHost) this.S.anger = clamp(this.S.anger + v, 0, 100); else if (this.net) this.net.send({ t: 'anger', v }); }
   /** emitir ruido (v 0..1) en una posición */
-  noise(x, z, lvl, v, remote = false) {
-    if (!remote) { this.noiseLvl = Math.max(this.noiseLvl || 0, v); }
-    if (this.isHost || !this.net) this.hear(x, z, lvl, v, false); else this.net.send({ t: 'noise', x, z, l: lvl, v });
+  noise(x, z, lvl, v, remote = false, kind) {
+    if (!remote) { const d = kind ? Math.hypot(x - this.P.pos.x, z - this.P.pos.z) : 0; this.noiseLvl = Math.max(this.noiseLvl || 0, v * Math.max(0, 1 - d / 12)); }
+    if (this.isHost || !this.net) this.hear(x, z, lvl, v, false, kind); else this.net.send({ t: 'noise', x, z, l: lvl, v, k: kind });
   }
 
   /* ============ INTERACCIÓN ============ */
   availIds() {
     const out = [], S = this.S, P = this.P, c = this.cam;
     const cp = c.position, dir = new V3(); c.getWorldDirection(dir);
-    const push = (it) => { const d = new V3(it.x - cp.x, it.y - cp.y, it.z - cp.z); const dist = d.length(); if (dist > (it.r || 1.9) || dist < 0.01) return; d.divideScalar(dist); const dot = d.dot(dir); if (dot < 0.55) return; out.push({ it, score: dot * 2 - dist * 0.15 }); };
+    const push = (it) => { const d = new V3(it.x - cp.x, it.y - cp.y, it.z - cp.z); const dist = d.length(); if (dist > (it.r || 1.9) || dist < 0.01) return; d.divideScalar(dist); const dot = d.dot(dir); if (dot < 0.55) return; out.push({ it, score: dot * 2 - dist * 0.15 + (it.bonus || 0) }); };
+    // muebles que se abren y el botín de dentro
+    const C = this.W.cont, L = this.level(), hv = this._hv || (this._hv = new V3());
+    // objetos sueltos que se pueden coger (con las manos libres)
+    if (this.ph && !this.ph.held) this.ph.near(cp, L, (it, p) => push({ id: 'phys:' + it.i, x: p.x, y: p.y, z: p.z, r: 1.85, text: 'Tomar ' + it.K.n, bonus: -.05 }));
+    for (const p of C.parts) {
+      if (p.lvl !== L || Math.abs(p.c.x - cp.x) > 2.6 || Math.abs(p.c.z - cp.z) > 2.6 || p.t < 1) continue;
+      if (p.open && p.loot && !p.loot.taken && LOOT_TXT[p.loot.type]) { C.lootPos(p, hv); push({ id: 'loot:' + p.i, x: hv.x, y: hv.y, z: hv.z, r: 2.0, text: LOOT_TXT[p.loot.type], bonus: .3 }); }
+      C.handle(p, hv); push({ id: 'open:' + p.i, x: hv.x, y: hv.y, z: hv.z, r: 1.95, text: C.text(p) });
+    }
     for (const it of this.I) { if (!it.r) continue; const t = this.textFor(it); if (!t) continue; push({ ...it, text: t }); }
     for (const d of Object.values(this.W.doors)) { if (d.angle > .5 && d.angle < .95) continue; push({ id: 'door:' + d.id, x: d.pos.x, y: d.pos.y, z: d.pos.z, r: 2.1, text: d.open ? 'Cerrar la puerta' : (this.doorLocked(d) ? 'Puerta cerrada con llave' : 'Abrir la puerta') }); }
     for (const h of this.W.hides) { if (this.P.hidden) break; push({ id: 'hide:' + h.id, x: h.pos.x, y: h.y + 1.1, z: h.pos.z, r: 2.2, text: h.occ.length >= 2 ? 'Escondite lleno' : 'Esconderse' }); }
@@ -254,7 +276,6 @@ export class Game {
     const S = this.S, id = it.id;
     if (S.taken.has(id)) return null;
     if (id === 'ramp_sotano') return null;
-    if (id === 'escalera_atico') return this.level() === 3 ? null : it.text;
     if (id === 'pala' && S.inv.has('pala')) return null;
     if (id === 'cepillo' && S.inv.has('cepillo')) return null;
     if (id === 'tumba' && S.F.tumba) return null; if (id === 'cajon_sala' && S.F.cajon_sala) return null; if (id === 'caja_fuerte' && S.F.caja_fuerte) return null;
@@ -280,12 +301,15 @@ export class Game {
   interact() {
     if (!this.running || this.paused || this.modalOpen || this.P.down) return;
     if (this.P.hidden) { this.leaveHide(); return; }
-    const it = this.interactT; if (!it) return;
+    const it = this.interactT; if (!it) { if (this.ph?.held) this.dropHeld(); return; }
     const id = it.id;
+    if (id.startsWith('phys:')) return this.grabItem(+id.slice(5));
     if (id.startsWith('door:')) return this.useDoor(this.W.doors[id.slice(5)]);
     if (id.startsWith('hide:')) return this.enterHide(this.W.hides.find(h => h.id === id.slice(5)));
     if (id.startsWith('rev:')) { this.P.revT = 0.001; this.P.revTarget = +id.slice(4); return; }
     if (id === 'cat') return this.touchCat();
+    if (id.startsWith('open:')) return this.usePart(+id.slice(5));
+    if (id.startsWith('loot:')) return this.takeLoot(+id.slice(5));
     this.audio.click();
     this.useProp(id, it);
   }
@@ -298,6 +322,34 @@ export class Game {
     const open = !d.open; this.emit({ e: 'door', id: d.id, open }); this.audio.door(d.pos, false);
     this.noise(d.pos.x, d.pos.z, this.W.levelOfY(d.pos.y), open ? .4 : .55);
     if (!open) this.addAnger(0.8);
+  }
+  /** abrir / cerrar un cajón, puerta de mueble o tapa (con la pista de la historia la primera vez) */
+  usePart(i) {
+    const p = this.W.cont.parts[i]; if (!p) return; const v = !p.open, hp = this.W.cont.handle(p, new V3());
+    this.emit({ e: 'open', id: i, v }); this.noise(hp.x, hp.z, p.lvl, v ? .15 : .22);
+    if (v && p.story && !this.S.F[p.flag]) setTimeout(() => { if (this.running) this.useProp(p.story, {}); }, 420);
+  }
+  takeLoot(i) {
+    const p = this.W.cont.parts[i], L = p?.loot; if (!L || L.taken) return;
+    this.emit({ e: 'loot', id: i }); const P = this.P, S = this.S;
+    if (L.type === 'nota') { this.audio.pickup(); const [t, x] = NOTES[L.note]; this.readNote(t, x, 'nota' + L.note); }
+    else if (L.type === 'pilas') { P.bat = Math.min(100, P.bat + 40); this.audio.pickup(); this.say('Pilas: +40 % de batería para la linterna.'); }
+    else if (L.type === 'venda') { S.vendas++; this.audio.pickup(); this.say(this.touchMode ? 'Obtuviste una venda. Toca 🩹 para curarte.' : 'Obtuviste una venda. [H] para curarte.'); }
+    else if (L.type === 'lanzable') { S.throwables += 2; this.audio.pickup(); this.say(this.touchMode ? 'Canicas de vidrio: +2 para lanzar.' : 'Canicas de vidrio: +2 para lanzar [Q].'); }
+    this.updateInv();
+  }
+  /** sustos escondidos en los muebles (los ven todos; el golpe de música y la vibración solo quien abrió) */
+  scare(p, local) {
+    const L = p.loot; L.done = true; const C = this.W.cont, pos = C.handle(p, new V3());
+    if (L.sub === 'rata') { C.rat(p); this.audio.squeak(pos); if (local) { this.audio.sting(.3); this.P.shake = Math.max(this.P.shake, .35); this.buzz(40); this.noise(pos.x, pos.z, p.lvl, .3); this.say('¡Una rata!', 'sys', 1500); } }
+    else if (L.sub === 'muneca') { C.dollLook(p, this.cam.position); setTimeout(() => { if (!this.running) return; this.audio.whisper(pos, .18); if (local) { this.audio.sting(.5); this.buzz([30, 40, 30]); } }, 750); }
+    else { this.audio.whisper(pos, .35); if (local) { this.K.flicker = Math.max(this.K.flicker, 1.1); this.say('…algo susurra dentro del mueble…', 'sys', 2500); } }
+  }
+  /** venda: cura 1 de vida */
+  useBandage() {
+    const P = this.P, S = this.S; if (!this.running || this.paused || this.modalOpen || P.down || !S || S.vendas <= 0) return;
+    if (P.hp >= 2) { this.say('No estás herido.', 'sys', 1500); return; }
+    S.vendas--; P.hp = Math.min(2, P.hp + 1); this.audio.slide(null, .12, .5, true); this.say('Te vendaste la herida.', 'sys', 2000); this.updateInv();
   }
   take(id, label) { this.emit({ e: 'take', id }); this.emit({ e: 'got', id }); this.audio.pickup(); this.say(`Obtuviste: ${label || NAMES[id]}`); this.updateObjective(); }
   give(id, msg) { this.emit({ e: 'got', id }); this.audio.pickup(); this.say(msg || `Obtuviste: ${NAMES[id]}`); this.updateObjective(); }
@@ -325,10 +377,9 @@ export class Game {
       case 'caldera': if (!F.power) return this.say('La caldera está fría. Sin energía no abre.'); F.caldera = true; this.emit({ e: 'flag', k: 'caldera', v: true }); return this.give('reliq_sangre', 'En la caldera: la Reliquia de Sangre');
       case 'nota_dorm': return this.readNote('Hoja del diario', 'Para que la biblioteca ceda, ordena lo que cuenta la vida:\n\nROJO nace.\nAZUL sueña.\nVERDE crece.\nAMARILLO duerme para siempre.', 'dorm');
       case 'mesita': F.mesita = true; this.emit({ e: 'flag', k: 'mesita', v: true }); return this.give('llave_biblioteca', 'En la mesita: la llave de la biblioteca');
-      case 'nota_nur': return this.readNote('Baúl de juguetes', 'Vacío. Pero en la pared del fondo alguien dibujó algo con tinta que no se ve… la luz violeta [U] podría mostrarlo.', 'nursery');
+      case 'nota_nur': this.emit({ e: 'flag', k: 'nur_chest', v: true }); return this.readNote('Baúl de juguetes', 'Vacío. Pero en la pared del fondo alguien dibujó algo con tinta que no se ve… la luz violeta [U] podría mostrarlo.', 'nursery');
       case 'cepillo': this.emit({ e: 'take', id }); S.inv.add('cepillo'); this.emit({ e: 'got', id: 'cepillo' }); this.audio.pickup(); return this.say('Obtuviste: Cepillo');
       case 'libros': return this.openBooks();
-      case 'escalera_atico': return this.ladder();
       case 'cajamusica': return this.openMusic();
       case 'baul': this.noise(this.P.pos.x, this.P.pos.z, 3, .7); this.addAnger(1); F.baul = true; this.emit({ e: 'flag', k: 'baul', v: true }); return this.give('reliq_hogar', 'En el baúl: la Reliquia del Hogar');
       case 'pala': this.emit({ e: 'take', id }); this.emit({ e: 'got', id: 'pala' }); this.audio.pickup(); return this.say('Obtuviste: una pala oxidada');
@@ -337,10 +388,6 @@ export class Game {
       case 'llave_maestra': this.emit({ e: 'take', id }); this.emit({ e: 'got', id }); this.audio.pickup(); return this.say('Obtuviste: la llave maestra (la puerta principal)');
       case 'altar': return this.altar();
     }
-  }
-  ladder() {
-    const P = this.P, up = this.level() !== 3; const to = up ? new V3(23.75, Y[3], 14.25) : new V3(23.75, Y[2], 12.45);
-    P.pos.copy(to); this.audio.creak(to, .25, .6); this.noise(to.x, to.z, up ? 3 : 2, .35);
   }
   altar() {
     const S = this.S, rel = ['reliq_luna', 'reliq_hogar', 'reliq_sangre', 'reliq_hueso'];
@@ -363,7 +410,7 @@ export class Game {
   }
   /* ----- esconderse ----- */
   enterHide(h) {
-    if (!h || h.occ.length >= 2) return; const P = this.P;
+    if (!h || h.occ.length >= 2) return; const P = this.P; if (this.ph?.held) this.dropHeld();
     P.hidden = h; P.pos.copy(h.inside); P.pos.y = h.y; P.yaw = h.yaw; P.pitch = 0; P.breath = 100;
     this.emit({ e: 'hide', id: h.id, idx: this.myIdx, on: true }); this.audio.creak(h.inside, .3, .5); this.noise(h.x, h.z, h.lvl, .25);
     $('hidev').style.display = 'block'; $('breath').style.display = 'block';
@@ -371,6 +418,55 @@ export class Game {
   leaveHide() {
     const P = this.P, h = P.hidden; if (!h) return; P.pos.copy(h.pos); P.pos.y = h.y; P.hidden = null;
     this.emit({ e: 'hide', id: h.id, idx: this.myIdx, on: false }); this.audio.creak(h.pos, .25, .5); $('hidev').style.display = 'none'; $('breath').style.display = 'none';
+  }
+  /* ----- objetos sueltos: coger, soltar, lanzar (Q: mantén para más fuerza) ----- */
+  grabItem(i) {
+    const it = this.ph?.items[i]; if (!it || this.ph.held || it.held >= 0) return;
+    this.emit({ e: 'grab', id: i, by: this.myIdx }); this.audio.grab?.(it.K.m);
+    this.say(this.touchMode ? `Llevas ${it.K.n}. Mantén 🎯 y suelta para lanzarlo; ✋ lo deja.` : `Llevas ${it.K.n}. [Q] lanzar (mantén para más fuerza) · [E] soltar.`, 'sys', 3200);
+  }
+  heldDir() { const d = new V3(); this.cam.getWorldDirection(d); return d; }
+  dropHeld() {
+    const it = this.ph?.held; if (!it) return; this.P.charge = 0;
+    const d = this.heldDir(), p = this.ph.spawnPoint(this.cam, d.clone().setY(Math.min(d.y, -.2)).normalize(), .5); p.y = Math.max(p.y - .25, this.P.pos.y + .25);
+    this.emit({ e: 'throw', id: it.i, by: this.myIdx, p: [p.x, p.y, p.z], v: [d.x * .6 + this.P.vel.x * .8, .3, d.z * .6 + this.P.vel.z * .8], w: [0, 0, 0] });
+  }
+  throwHeld(k) {
+    const it = this.ph?.held; if (!it) return; const P = this.P; P.charge = 0;
+    const d = this.heldDir(), sp = 5.5 + 8.5 * k, p = this.ph.spawnPoint(this.cam, d, .5);
+    const v = [d.x * sp + P.vel.x * .5, d.y * sp + 1.4 + 1.3 * k, d.z * sp + P.vel.z * .5];
+    const r = () => (Math.random() - .5) * (4 + 8 * k);
+    this.emit({ e: 'throw', id: it.i, by: this.myIdx, p: [p.x, p.y, p.z], v, w: [r(), r(), r()] });
+    this.audio.whoosh?.(k); P.recoil = .5 + k * .5; this.noise(P.pos.x, P.pos.z, this.level(), .12);
+  }
+  qDown() {
+    if (!this.running || this.paused || this.modalOpen || !this.P || this.P.down || this.P.hidden) return;
+    if (this.ph?.held) this.P.charge = .001; else this.throwObj();
+  }
+  qUp() { const P = this.P; if (P && P.charge > 0) { const k = Math.min(1, P.charge); P.charge = 0; if (this.ph?.held && !P.down && !P.hidden) this.throwHeld(k); } }
+  /** se carga el lanzamiento; si caes herido o te escondes, sueltas lo que llevas */
+  updateHold(dt) {
+    const P = this.P, it = this.ph?.held; if (!it) { P.charge = 0; return; }
+    if (P.charge > 0) P.charge = Math.min(1, P.charge + dt / .9);
+    if (P.down) this.dropHeld();
+  }
+  /** (anfitrión) Mishi ve quién le lanza cosas: eso sí la enoja */
+  sawThrow(ev) {
+    if (this.monster || Math.hypot(ev.v[0], ev.v[2]) < 3) return;
+    const K = this.K, pl = this.allPlayers().find(p => p.idx === ev.by); if (!pl) return;
+    const d = Math.hypot(pl.pos.x - K.pos.x, pl.pos.z - K.pos.z);
+    if (d < 9 && Math.abs(pl.pos.y - K.pos.y) < 1.6 && this.W.los(K.pos.x, K.pos.z, pl.pos.x, pl.pos.z, K.pos.y)) {
+      this.addAnger(2.5); K.lure = null; if (pl.local) this.say('Mishi te vio lanzarlo… y no le gustó.', 'sys', 2200);
+    }
+  }
+  /** lo que lleva un compañero se ve en su mano */
+  remoteHold(idx, it) {
+    const r = this.remote.get(idx); if (!r) return;
+    if (r.holdM) { r.av.remove(r.holdM); r.holdM = null; }
+    if (!it) return;
+    const c = it.g.clone(true); c.visible = true; c.quaternion.identity(); const s = Math.min(1, .32 / it.maxD); c.scale.setScalar(s);
+    c.position.set(-.3 - it.off.x * s, .95 - it.off.y * s + it.size.y * s * .5, -.32 - it.off.z * s); c.traverse(o => o.layers.set(0));
+    r.av.add(c); r.holdM = c;
   }
   throwObj() {
     if (this.S.throwables <= 0 || this.P.down || this.P.hidden || this.modalOpen) return; this.S.throwables--; this.updateInv();
@@ -429,7 +525,7 @@ export class Game {
   }
 
   /* ============ OBJETIVOS / HUD ============ */
-  updateInv() { const ic = this.icons || {}; $('inv').innerHTML = [...this.S.inv].filter(i => NAMES[i]).map(i => `<span>${ic[i] ? `<img src="${ic[i]}" alt="">` : ''}${NAMES[i]}</span>`).join('') + `<span>Objetos 🪨×${this.S.throwables}</span>`; }
+  updateInv() { const ic = this.icons || {}; $('inv').innerHTML = [...this.S.inv].filter(i => NAMES[i]).map(i => `<span>${ic[i] ? `<img src="${ic[i]}" alt="">` : ''}${NAMES[i]}</span>`).join('') + `<span>Objetos 🪨×${this.S.throwables}</span>` + (this.S.vendas ? `<span>Vendas 🩹×${this.S.vendas}</span>` : ''); }
   updateObjective() {
     const S = this.S, F = S.F, c = this.chapter(), t = this.activeTask(); let h = '';
     const H = {
