@@ -1,10 +1,13 @@
-/** Audio 100% procedural: ambiente, sustos y la voz grave de Mishi. */
+/**
+ * Audio: grabaciones reales (voz de Mishi y gritos generados con ElevenLabs, en public/audio)
+ * + síntesis procedural como respaldo y para el ambiente.
+ */
 export class AudioEngine {
-  constructor() { this.ctx = null; this.clips = {}; this.fear = 0; this.muted = false; }
+  constructor() { this.ctx = null; this.clips = {}; this.fear = 0; this.muted = false; this.vol = 0.9; this._loading = null; }
   init() {
     if (this.ctx) { this.ctx.resume(); return; }
-    const C = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
-    this.master = C.createGain(); this.master.gain.value = 0.9;
+    const C = this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+    this.master = C.createGain(); this.master.gain.value = this.vol;
     const comp = C.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 6;
     this.master.connect(comp); comp.connect(C.destination);
     // reverb
@@ -57,15 +60,20 @@ export class AudioEngine {
     const f0 = 140 + Math.random() * 160; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * (1.4 + Math.random()), t + dur * .5); o.frequency.linearRampToValueAtTime(f0 * .8, t + dur);
     const bp = C.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 700; bp.Q.value = 6; o.connect(bp); bp.connect(g); this.env(g, t, .08, dur, vol); o.start(t); o.stop(t + dur + .2);
   }
-  door(pos, slam = false) { this.creak(pos, slam ? .15 : .28, slam ? .3 : .9); if (slam) this.thud(pos, 1); }
+  door(pos, slam = false) { if (slam && this.play('sfx/portazo', pos, { vol: 1, wet: .5 })) return; this.creak(pos, slam ? .15 : .28, slam ? .3 : .9); if (slam) this.thud(pos, 1); }
+  bulb(pos) { if (!this.play('sfx/bombilla', pos, { vol: .9, wet: .3 })) this.glass(pos); }
   thud(pos, v = .8) { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .4), o = C.createOscillator(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(30, t + .35); const n = this.noise(), f = C.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500; o.connect(g); n.connect(f); f.connect(g); this.env(g, t, .004, .5, v); o.start(t); o.stop(t + .6); n.start(t, 0, .3); }
   pickup() { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(null, .4); [660, 990].forEach((f, i) => { const o = C.createOscillator(); o.type = 'triangle'; o.frequency.value = f; const e = C.createGain(); o.connect(e); e.connect(g); this.env(e, t + i * .08, .01, .3, .18); o.start(t + i * .08); o.stop(t + .6); }); }
   click() { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(null, .05), o = C.createOscillator(); o.type = 'square'; o.frequency.value = 220; o.connect(g); this.env(g, t, .002, .05, .08); o.start(t); o.stop(t + .1); }
   note(freq, vol = .2) { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(null, .7), o = C.createOscillator(); o.type = 'sine'; o.frequency.value = freq; const o2 = C.createOscillator(); o2.frequency.value = freq * 4; const g2 = C.createGain(); g2.gain.value = .15; o2.connect(g2); g2.connect(g); o.connect(g); this.env(g, t, .005, 1.4, vol); o.start(t); o2.start(t); o.stop(t + 1.6); o2.stop(t + 1.6); }
-  sting(v = 1) { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(null, .6); [220, 233, 311, 466].forEach(f => { const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f * 2, t); o.frequency.exponentialRampToValueAtTime(f * .9, t + 1.2); o.connect(this.dist); o.start(t); o.stop(t + 1.4); }); const m = C.createGain(); this.dist.connect(m); m.connect(g); this.env(m, t, .01, 1.4, .13 * v); }
+  sting(v = 1) { if (this.play('sfx/susto', null, { vol: .75 * v, wet: .3 })) return; if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(null, .6); [220, 233, 311, 466].forEach(f => { const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f * 2, t); o.frequency.exponentialRampToValueAtTime(f * .9, t + 1.2); o.connect(this.dist); o.start(t); o.stop(t + 1.4); }); const m = C.createGain(); this.dist.connect(m); m.connect(g); this.env(m, t, .01, 1.4, .13 * v); }
   /** maullido: dulce / inquieto / malvado (más grave y roto) */
   meow(pos, phase = 0, vol = .3) {
-    if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .35 + phase * .1);
+    if (!this.ctx) return;
+    if (phase === 0 && this.play('sfx/maullido', pos, { vol: vol * 2.4, rate: .95 + Math.random() * .15, wet: .3 })) return;
+    if (phase === 1 && this.play('sfx/maullido', pos, { vol: vol * 2.4, rate: .72 + Math.random() * .08, wet: .45 })) return;
+    if (phase >= 2 && this.play(Math.random() < .5 ? 'sfx/bufido' : 'sfx/grunido', pos, { vol: vol * 2.2, rate: .9 + Math.random() * .15, wet: .5 })) return;
+    const C = this.ctx, t = C.currentTime, g = this.out(pos, .35 + phase * .1);
     const base = [620, 520, 300][phase] ?? 240, dur = [.7, .85, 1.3][phase] ?? 1.4;
     const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(base * .8, t); o.frequency.linearRampToValueAtTime(base * 1.35, t + dur * .35); o.frequency.exponentialRampToValueAtTime(base * .55, t + dur);
     const f1 = C.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.setValueAtTime(900, t); f1.frequency.linearRampToValueAtTime(1800, t + dur * .4); f1.frequency.linearRampToValueAtTime(700, t + dur); f1.Q.value = 3;
@@ -73,23 +81,85 @@ export class AudioEngine {
     if (phase >= 2) { const o2 = C.createOscillator(); o2.type = 'square'; o2.frequency.value = base * .5; const lfo = C.createOscillator(); lfo.frequency.value = 30; const lg = C.createGain(); lg.gain.value = 60; lfo.connect(lg); lg.connect(o2.frequency); o2.connect(g); o2.start(t); lfo.start(t); o2.stop(t + dur); lfo.stop(t + dur); }
     this.env(g, t, .06, dur, vol); o.start(t); o.stop(t + dur + .1);
   }
-  growl(pos, vol = .5, dur = 1.6) { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .5), o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 48; const lfo = C.createOscillator(); lfo.frequency.value = 22; const lg = C.createGain(); lg.gain.value = 18; lfo.connect(lg); lg.connect(o.frequency); const d = C.createWaveShaper(); d.curve = this.dist.curve; const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600; o.connect(d); d.connect(lp); lp.connect(g); this.env(g, t, .15, dur, vol); o.start(t); lfo.start(t); o.stop(t + dur + .2); lfo.stop(t + dur + .2); }
-  roar(pos, vol = 1) { if (!this.ctx) return; this.growl(pos, vol, 2.6); const C = this.ctx, t = C.currentTime, g = this.out(pos, .8), n = this.noise(), f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(400, t); f.frequency.linearRampToValueAtTime(1500, t + 1); f.frequency.linearRampToValueAtTime(200, t + 2.5); f.Q.value = 2; n.connect(f); f.connect(g); this.env(g, t, .08, 2.4, vol * .6); n.start(t, 0, 2.6); const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(110, t + 2); o.connect(this.dist); const m = C.createGain(); this.dist.connect(m); m.connect(g); this.env(m, t, .05, 2.2, .1); o.start(t); o.stop(t + 2.4); }
-  whisper(pos, vol = .25) { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .6), n = this.noise(), f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2400 + Math.random() * 1500; f.Q.value = 5; n.connect(f); f.connect(g); const lfo = C.createOscillator(); lfo.frequency.value = 5 + Math.random() * 4; const lg = C.createGain(); lg.gain.value = vol * .6; lfo.connect(lg); lg.connect(g.gain); lfo.start(t); this.env(g, t, .3, 1.8, vol); n.start(t, Math.random(), 2.3); lfo.stop(t + 2.4); }
+  growl(pos, vol = .5, dur = 1.6, synth = false) { if (!this.ctx) return; if (!synth && this.play('sfx/grunido', pos, { vol: vol * 1.6, rate: .7 + Math.random() * .1, wet: .5, dur: Math.min(dur + .4, 4.5) })) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .5), o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 48; const lfo = C.createOscillator(); lfo.frequency.value = 22; const lg = C.createGain(); lg.gain.value = 18; lfo.connect(lg); lg.connect(o.frequency); const d = C.createWaveShaper(); d.curve = this.dist.curve; const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 600; o.connect(d); d.connect(lp); lp.connect(g); this.env(g, t, .15, dur, vol); o.start(t); lfo.start(t); o.stop(t + dur + .2); lfo.stop(t + dur + .2); }
+  roar(pos, vol = 1, shriek = false) {
+    if (!this.ctx) return;
+    if (this.play(shriek ? 'sfx/chillido' : 'sfx/rugido', pos, { vol: vol * 1.3, rate: .85 + Math.random() * .2, wet: .7 })) return;
+    this.growl(pos, vol, 2.6, true); const C = this.ctx, t = C.currentTime, g = this.out(pos, .8), n = this.noise(), f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(400, t); f.frequency.linearRampToValueAtTime(1500, t + 1); f.frequency.linearRampToValueAtTime(200, t + 2.5); f.Q.value = 2; n.connect(f); f.connect(g); this.env(g, t, .08, 2.4, vol * .6); n.start(t, 0, 2.6); const o = C.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(900, t); o.frequency.exponentialRampToValueAtTime(110, t + 2); o.connect(this.dist); const m = C.createGain(); this.dist.connect(m); m.connect(g); this.env(m, t, .05, 2.2, .1); o.start(t); o.stop(t + 2.4); }
+  transform(pos) { if (!this.play('sfx/transformacion', pos, { vol: 1.4, wet: .7 })) this.growl(pos, .8, 4); }
+  monsterRun(pos) { this.play('sfx/pasos', pos, { vol: 1.1, wet: .4, offset: Math.random() * 6, dur: 2.8 }); }
+  whisper(pos, vol = .25) { if (!this.ctx) return; if (this.play('sfx/susurros', pos, { vol: vol * 3, wet: .8, offset: Math.random() * 11, dur: 3.2 })) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .6), n = this.noise(), f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2400 + Math.random() * 1500; f.Q.value = 5; n.connect(f); f.connect(g); const lfo = C.createOscillator(); lfo.frequency.value = 5 + Math.random() * 4; const lg = C.createGain(); lg.gain.value = vol * .6; lfo.connect(lg); lg.connect(g.gain); lfo.start(t); this.env(g, t, .3, 1.8, vol); n.start(t, Math.random(), 2.3); lfo.stop(t + 2.4); }
   scrape(pos, vol = .25) { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .3), n = this.noise(), f = C.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800; n.connect(f); f.connect(g); this.env(g, t, .03, .5, vol); n.start(t, 0, .6); }
   glass(pos) { if (!this.ctx) return; for (let i = 0; i < 6; i++) setTimeout(() => this.note(1800 + Math.random() * 2500, .07), i * 35); }
-  /* ----- VOZ GRAVE DE MISHI ----- */
-  async loadClips(keys) {
-    for (const k of keys) { try { const r = await fetch(`audio/voz/${k}.mp3`); if (!r.ok) continue; const ab = await r.arrayBuffer(); this.clips[k] = await this.ctx.decodeAudioData(ab); } catch (e) { /* sin clip: se usa síntesis */ } }
+  /* ----- GRABACIONES (ElevenLabs) ----- */
+  /** Carga en segundo plano todos los clips del manifiesto (voz/*, sfx/*). */
+  loadAll() {
+    if (this._loading || !this.ctx) return this._loading;
+    this._loading = (async () => {
+      let man; try { man = await (await fetch('audio/manifest.json')).json(); } catch (e) { return; }
+      const keys = [...man.sfx.map(k => 'sfx/' + k), ...Object.keys(man.voz).map(k => 'voz/' + k)];
+      const one = async (k) => { try { const r = await fetch(`audio/${k}.mp3`); if (!r.ok) return; const ab = await r.arrayBuffer(); this.clips[k] = await this.ctx.decodeAudioData(ab); } catch (e) { /* sin clip: síntesis */ } };
+      // primero lo más importante (gritos, rugidos), luego el resto, 4 en paralelo
+      const prio = ['sfx/grito_dolor_h', 'sfx/grito_dolor_m', 'sfx/grito_muerte_h', 'sfx/grito_muerte_m', 'sfx/rugido', 'sfx/maullido', 'sfx/lluvia', 'sfx/trueno'];
+      const q = [...prio, ...keys.filter(k => !prio.includes(k))];
+      await Promise.all([0, 1, 2, 3].map(async () => { while (q.length) await one(q.shift()); }));
+      if (this.onLoaded) this.onLoaded();
+    })();
+    return this._loading;
   }
+  has(k) { return !!this.clips[k]; }
+  /** Reproduce un clip. o: { vol, rate, wet, offset, dur, lp } */
+  play(k, pos = null, o = {}) {
+    const b = this.clips[k]; if (!this.ctx || !b) return null;
+    const C = this.ctx, t = C.currentTime, s = C.createBufferSource(); s.buffer = b; s.playbackRate.value = o.rate || 1;
+    const g = this.out(pos, o.wet ?? .35); g.gain.value = o.vol ?? 1;
+    if (o.lp) { const f = C.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.lp; s.connect(f); f.connect(g); } else s.connect(g);
+    const off = o.offset ?? 0, dur = o.dur ?? (b.duration - off);
+    if (o.dur) { g.gain.setValueAtTime(o.vol ?? 1, t + dur - .25); g.gain.linearRampToValueAtTime(0.0001, t + dur); }
+    s.start(t, off, dur + .05); return s;
+  }
+  /** Grito de un personaje. kind: dolor | muerte | jadeo; voice 0 = hombre, 1 = mujer */
+  scream(kind, pos = null, voice = 0, vol = 1) {
+    const k = kind === 'jadeo' ? 'sfx/jadeo' : `sfx/grito_${kind}_${voice ? 'm' : 'h'}`;
+    if (this.play(k, pos, { vol: kind === 'jadeo' ? vol * .7 : vol, wet: .4, rate: .96 + Math.random() * .08 })) return;
+    // respaldo sintetizado
+    if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .4), o = C.createOscillator(); o.type = 'sawtooth';
+    const f0 = voice ? 620 : 360; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f0 * 1.5, t + .25); o.frequency.exponentialRampToValueAtTime(f0 * .6, t + (kind === 'muerte' ? 1.6 : .7));
+    const bp = C.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1400; bp.Q.value = 1.4; o.connect(bp); bp.connect(g); this.env(g, t, .02, kind === 'muerte' ? 1.6 : .7, .35 * vol); o.start(t); o.stop(t + 1.8);
+  }
+  thunder(dist = 0.5) {
+    if (this.play('sfx/trueno', null, { vol: .55 + (1 - dist) * .45, wet: .5, rate: .85 + Math.random() * .3, lp: 900 + (1 - dist) * 6000 })) return;
+    this.thud(null, .5); this.growl(null, .2, 3);
+  }
+  /** Lluvia continua: más fuerte y brillante afuera, apagada adentro. */
+  startRain() {
+    if (!this.ctx || this.rainSrc || !this.clips['sfx/lluvia']) return;
+    const C = this.ctx, s = C.createBufferSource(); s.buffer = this.clips['sfx/lluvia']; s.loop = true;
+    this.rainF = C.createBiquadFilter(); this.rainF.type = 'lowpass'; this.rainF.frequency.value = 700; this.rainG = C.createGain(); this.rainG.gain.value = 0;
+    s.connect(this.rainF); this.rainF.connect(this.rainG); this.rainG.connect(this.master); s.start(); this.rainSrc = s;
+  }
+  setRain(outdoor) { if (!this.rainG) return; const t = this.ctx.currentTime; this.rainG.gain.setTargetAtTime(outdoor ? .55 : .2, t, .6); this.rainF.frequency.setTargetAtTime(outdoor ? 9000 : 650, t, .6); }
+  stopRain() { try { this.rainSrc?.stop(); } catch (e) { } this.rainSrc = null; this.rainG = null; }
+
+  /* ----- VOZ GRAVE DE MISHI ----- */
   /** Habla con voz demoníaca. depth: 0 (inquieta) .. 1 (monstruo) */
   speak(text, pos, depth = 0.5, key = null) {
     if (!this.ctx) return 0; const C = this.ctx, t0 = C.currentTime + .05;
+    const clip = key && this.clips['voz/' + key];
+    if (clip) {
+      // voz real (ElevenLabs), más grave cuanto más enojada; en fase monstruo se suma un coro una octava abajo
+      const rate = 1 - depth * .2;
+      const out = this.out(pos, .55 + depth * .35); out.gain.value = 1.25;
+      const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200 - depth * 2200; lp.connect(out);
+      const s = C.createBufferSource(); s.buffer = clip; s.playbackRate.value = rate; s.connect(lp); s.start(t0);
+      if (depth > .55) {
+        const s2 = C.createBufferSource(); s2.buffer = clip; s2.playbackRate.value = rate * .74; const g2 = C.createGain(); g2.gain.value = .55 * depth;
+        const sh = C.createWaveShaper(); sh.curve = this.dist.curve; s2.connect(sh); sh.connect(g2); g2.connect(lp); s2.start(t0 + .03);
+      }
+      return clip.duration / rate;
+    }
     const out = this.out(pos, .9); out.gain.value = 1;
     const sh = C.createWaveShaper(); sh.curve = this.dist.curve; const lp = C.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200; sh.connect(lp); lp.connect(out);
-    if (key && this.clips[key]) {
-      const s = C.createBufferSource(); s.buffer = this.clips[key]; s.playbackRate.value = 1 - depth * .25; s.connect(lp); s.start(t0); return s.buffer.duration;
-    }
     const V = { a: [700, 1200], e: [500, 1850], i: [300, 2300], o: [450, 900], u: [325, 800], á: [700, 1200], é: [500, 1850], í: [300, 2300], ó: [450, 900], ú: [325, 800] };
     const f0b = 78 - depth * 22;
     const src = C.createOscillator(), sub = C.createOscillator(); src.type = 'sawtooth'; sub.type = 'square'; sub.frequency.value = f0b / 2;

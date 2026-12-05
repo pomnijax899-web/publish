@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MIAU Ashgrove</string>
+    <string name="title_activity_main">MIAU Ashgrove</string>
+    <string name="package_name">com.ashgrove.miau</string>
+    <string name="custom_url_scheme">com.ashgrove.miau</string>
+</resources>

@@ -19,37 +19,60 @@ export function installLoop(Game) {
 
   /* ================= FRAME ================= */
   P.frame = function () {
+    const now = performance.now(), raw = Math.min((now - this.lastT) / 1000, .25); this.lastT = now;
     if (!this.running || !this.scene) return;
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const dt = Math.min(raw, 0.05);
+    // medidor de fps + resolución dinámica: baja la resolución si no llega a ~60 fps, la sube si sobra
+    this.ft = this.ft * .92 + raw * .08; this._fpsN++; this._fpsT += raw;
+    if (this._fpsT >= 1) { this.fps = Math.round(this._fpsN / this._fpsT); this._fpsN = 0; this._fpsT = 0; if (this.showFps) $('fps').textContent = this.fps + ' fps · ' + Math.round(this.pr * 100) + '%'; }
+    if (this.settings.dynres && !this.paused) {
+      this.drT += raw;
+      if (this.drT > 1.2) {
+        this.drT = 0; const max = this.prMax(); let pr = this.pr;
+        if (this.ft > 1 / 52 && pr > .5) pr = Math.max(.5, pr - (this.ft > 1 / 35 ? .2 : .1)); else if (this.ft < 1 / 58.5 && pr < max) pr = Math.min(max, pr + .05);
+        if (Math.abs(pr - this.pr) > .001) { this.pr = pr; this.R.setPixelRatio(pr); this.R.setSize(innerWidth, innerHeight, false); }
+      }
+    }
     if (!this.paused) {
       this.S.time += dt;
       this.updatePlayer(dt);
       this.updateThrown(dt);
-      if (this.isHost || !this.net) this.updateHost(dt); else this.updateClientCat(dt);
+      if (this.isHost || !this.net) { this.updateHost(dt); this.poltergeist(dt); } else this.updateClientCat(dt);
       this.updateRemote(dt);
       this.W.updateDoors(dt);
       this.updateLights(dt);
       this.updateFx(dt);
       this.netTick(dt);
+      this.mobile.update();
     }
     this.cr.update(dt, this.K.speed, this.K.mood);
+    if (this.fx) this.fx.update(dt);
     this.R.render(this.scene, this.cam);
+  };
+  /** escribe en el HUD solo cuando el valor cambia (evita relayouts) */
+  P.bar = function (id, v, col) {
+    const c = this.hudC, r = Math.round(v);
+    if (c[id] !== r) { c[id] = r; $(id).style.width = r + '%'; }
+    if (col && c[id + 'c'] !== col) { c[id + 'c'] = col; $(id).style.background = col; }
   };
 
   /* ================= JUGADOR ================= */
   P.updatePlayer = function (dt) {
     const p = this.P, k = this.keys, W = this.W;
     const sens = 0.0022 * this.settings.sens;
-    if (!this.modalOpen && !this.journalOpen) { p.yaw -= this.look.dx * sens; p.pitch = clamp(p.pitch - this.look.dy * sens, -1.45, 1.45); }
-    this.look.dx = this.look.dy = 0;
+    if (!this.modalOpen && !this.journalOpen && !p.jump) { p.yaw -= this.look.dx * sens; p.pitch = clamp(p.pitch - this.look.dy * sens, -1.45, 1.45); }
+    this._lookDX = this.look.dx; this._lookDY = this.look.dy; this.look.dx = this.look.dy = 0;
     if (p.hidden) { const h = p.hidden; p.yaw = h.yaw + clamp(((p.yaw - h.yaw + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI, -0.7, 0.7); p.pitch = clamp(p.pitch, -0.3, 0.3); }
     const down = p.down;
     p.crouch = lerp(p.crouch, (k.KeyC || k.ControlLeft) && !down ? 1 : 0, Math.min(1, dt * 9));
+    let sprint = false;
     if (!down && !p.hidden && !this.modalOpen) {
       let mx = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0) + this.touch.mx, mz = (k.KeyS || k.ArrowDown ? 1 : 0) - (k.KeyW || k.ArrowUp ? 1 : 0) + this.touch.mz;
       const len = Math.hypot(mx, mz); if (len > 1) { mx /= len; mz /= len; }
-      const sprint = (k.ShiftLeft || k.ShiftRight) && p.crouch < .3 && mz < 0 && !p.hurtSlow;
-      const sp = (sprint ? 4.5 : 2.5) * (1 - p.crouch * 0.55) * (p.hp < 2 ? .85 : 1);
+      // estamina: correr cansa; agotado = jadeo (hace ruido) y no puedes correr hasta recuperarte
+      const wantRun = (k.ShiftLeft || k.ShiftRight || this.touch.run) && p.crouch < .3 && mz < -.3;
+      sprint = wantRun && !p.tired && p.stam > 0;
+      const sp = (sprint ? 4.6 : 2.5) * (1 - p.crouch * 0.55) * (p.hp < 2 ? .85 : 1) * (p.tired ? .82 : 1);
       const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
       const wx = (mx * c + mz * s) * sp, wz = (-mx * s + mz * c) * sp;
       p.vel.x = lerp(p.vel.x, wx, Math.min(1, dt * 10)); p.vel.z = lerp(p.vel.z, wz, Math.min(1, dt * 10));
@@ -63,29 +86,53 @@ export function installLoop(Game) {
         this.audio.step(0.12 + v * 0.4, null, p.pos.z > 16.5 || p.pos.z < 0 ? 'grass' : 'wood'); this.noise(p.pos.x, p.pos.z, this.level(), v);
       }
       p.bob += moved * (sprint ? 2.6 : 2.2);
+      if (sprint && moved > .001) p.stam = Math.max(0, p.stam - dt * (this.diff >= 2 ? 19 : 15));
+      if (p.stam <= 0 && !p.tired) { p.tired = true; this.audio.scream('jadeo', null, p.voice, .8); this.noise(p.pos.x, p.pos.z, this.level(), .35); this.say('Estás agotado…', 'sys', 1600); }
       // gravedad / suelo
       const g = W.groundAt(p.pos.x, p.pos.z, p.pos.y);
       if (g > -1e8 && p.pos.y <= g + 0.06) { p.pos.y = lerp(p.pos.y, g, Math.min(1, dt * 22)); if (Math.abs(p.pos.y - g) < .01) p.pos.y = g; p.vy = 0; }
       else { p.vy -= 18 * dt; p.pos.y += p.vy * dt; if (g > -1e8 && p.pos.y < g) { p.pos.y = g; if (p.vy < -7) this.noise(p.pos.x, p.pos.z, this.level(), .7); p.vy = 0; } }
       if (p.pos.y < -15) { p.pos.set(12, 0, 4); }
     }
+    if (!sprint) p.stam = Math.min(100, p.stam + dt * (p.tired ? 9 : 14) * (p.crouch > .5 || p.hidden ? 1.4 : 1));
+    if (p.tired && p.stam > 45) p.tired = false;
     // respiración / escondite
     if (p.hidden) {
       p.holding = !!k.Space && p.breath > 0;
       if (p.holding) p.breath -= dt * 14; else { p.breath = Math.min(100, p.breath + dt * 22); }
       if (k.Space && p.breath <= 0 && !p._gasp) { p._gasp = true; this.noise(p.pos.x, p.pos.z, this.level(), .3); this.audio.step(.05); }
       if (p.breath > 25) p._gasp = false;
-      $('breathBar').style.width = p.breath + '%';
+      this.bar('breathBar', p.breath);
     } else p.holding = false;
     // linterna
     const fl = this.flash; const on = p.flashOn && !p.down && !p.hidden && (p.bat > 0 || !this.D.battery);
     if (this.D.battery && on) p.bat = Math.max(0, p.bat - dt * 0.42);
     const low = this.D.battery && p.bat < 18; const fk = low ? (Math.random() < .12 ? 0 : 1) : 1;
     fl.intensity = on ? (p.uv ? 45 : 120) * fk : 0; fl.color.setHex(p.uv ? 0xb070ff : 0xfff0cc);
-    $('batBar').style.width = (this.D.battery ? p.bat : 100) + '%'; $('batBar').style.background = p.bat < 20 ? '#c33' : '#c9b26a';
+    this.bar('batBar', this.D.battery ? p.bat : 100, p.bat < 20 ? '#c33' : '#c9b26a');
+    this.bar('stamBar', p.stam, p.tired ? '#c33' : '#7fa7c9');
+    // la luz UV aturde al monstruo (2,5 s, recarga 25 s)
+    if (on && p.uv && this.monster && !this.ended) {
+      const K = this.K, dx = K.pos.x - p.pos.x, dz = K.pos.z - p.pos.z, dist = Math.hypot(dx, dz);
+      if (dist < 7.5 && dist > .2 && Math.abs(K.pos.y - p.pos.y) < 2.5 && (dx * -Math.sin(p.yaw) + dz * -Math.cos(p.yaw)) / dist > .9 && this.W.los(p.pos.x, p.pos.z, K.pos.x, K.pos.z, p.pos.y)) {
+        this._stunAsk = (this._stunAsk || 0) - dt;
+        if (this._stunAsk <= 0) { this._stunAsk = 1; if (this.isHost || !this.net) this.stunMonster(); else this.net.send({ t: 'stun' }); }
+      }
+    }
     // cámara
     const eye = p.hidden ? 1.3 : (p.down ? 0.35 : 1.62 - p.crouch * 0.55);
     const bob = Math.sin(p.bob) * (p.down ? 0 : 0.035) * (1 - p.crouch * .4);
+    // susto: la cámara gira violentamente hacia lo que te atacó y se cierra el plano
+    let fovT = 72 + (sprint ? 6 : 0) - p.crouch * 2;
+    if (p.jump) {
+      const j = p.jump; j.t += dt;
+      const dx = j.x - p.pos.x, dz = j.z - p.pos.z, dy = j.y - (p.pos.y + eye);
+      const ty = Math.atan2(-dx, -dz), tp = clamp(Math.atan2(dy, Math.hypot(dx, dz)), -1.2, 1.2), kk = Math.min(1, dt * 16);
+      p.yaw += Math.atan2(Math.sin(ty - p.yaw), Math.cos(ty - p.yaw)) * kk; p.pitch += (tp - p.pitch) * kk;
+      fovT = j.big ? 50 : 58; if (j.t >= j.dur) p.jump = null;
+    }
+    p.fov = lerp(p.fov, fovT, Math.min(1, dt * (p.jump ? 14 : 5)));
+    if (Math.abs(this.cam.fov - p.fov) > .05) { this.cam.fov = p.fov; this.cam.updateProjectionMatrix(); }
     const sh = (p.shake > 0 ? p.shake : 0) + this.fear * 0.012; p.shake = Math.max(0, p.shake - dt * 2);
     this.cam.position.set(p.pos.x + (Math.random() - .5) * sh * .1, p.pos.y + eye + bob, p.pos.z + (Math.random() - .5) * sh * .1);
     this.cam.rotation.order = 'YXZ'; this.cam.rotation.set(p.pitch + (Math.random() - .5) * sh * .05, p.yaw, p.down ? .6 : Math.sin(p.bob * .5) * .008 + (Math.random() - .5) * sh * .04);
@@ -108,7 +155,8 @@ export function installLoop(Game) {
     const fr = this.W.doors.front; if (fr && fr.open && p.pos.z < 0.5 && !this.ended) this.emit({ e: 'end', kind: 'escape' });
     if (this.S.pet > 0) this.S.pet -= dt;
     // ruido HUD
-    this.noiseLvl = (this.noiseLvl || 0) * (1 - dt * 2.2); $('noiseBar').style.width = Math.min(100, this.noiseLvl * 100) + '%'; $('noiseBar').style.background = this.noiseLvl > .6 ? '#d33' : '#c9b26a';
+    this.noiseLvl = (this.noiseLvl || 0) * (1 - dt * 2.2); this.bar('noiseBar', Math.min(100, this.noiseLvl * 100), this.noiseLvl > .6 ? '#d33' : '#c9b26a');
+    const ph = this.phase; this.bar('angbar', this.monster ? 100 : this.S.anger, ['#4f4', '#fc3', '#f42', '#b00'][ph]);
     // atravesar puerta principal al estar abierta
   };
 
@@ -132,27 +180,44 @@ export function installLoop(Game) {
     this.sendT -= dt; this.catT -= dt;
     const p = this.P;
     if (this.sendT <= 0) { this.sendT = 1 / 15; this.net.send({ t: 'p', i: this.myIdx, x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, fl: p.flashOn && p.bat > 0, dn: p.down, hid: !!p.hidden, cr: p.crouch, hb: p.holding }); }
-    if (this.isHost && this.catT <= 0) { this.catT = 1 / 12; const K = this.K; this.net.send({ t: 'cat', x: K.pos.x, y: K.pos.y, z: K.pos.z, yaw: K.yaw, a: this.S.anger, tr: this.S.transform, f: K.form, tt: this.S.taskT, sp: K.speed, md: K.mood }); }
+    if (this.isHost && this.catT <= 0) { this.catT = 1 / 12; const K = this.K; this.net.send({ t: 'cat', x: K.pos.x, y: K.pos.y, z: K.pos.z, yaw: K.yaw, a: this.S.anger, tr: this.S.transform, f: K.form, tt: this.S.taskT, sp: K.speed, md: K.mood, st: K.stun }); }
   };
   P.updateClientCat = function (dt) {
     const K = this.K, n = K.net; if (!n) return;
     K.pos.x = lerp(K.pos.x, n.x, Math.min(1, dt * 10)); K.pos.y = lerp(K.pos.y, n.y, Math.min(1, dt * 10)); K.pos.z = lerp(K.pos.z, n.z, Math.min(1, dt * 10));
     let dy = n.yaw - K.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); K.yaw += dy * Math.min(1, dt * 10);
-    K.speed = n.sp; K.mood = n.md; this.applyCreatureVisual(n.f);
+    K.speed = n.sp; K.mood = n.md; K.stun = n.st || 0; this.applyCreatureVisual(n.f);
   };
   P.applyCreatureVisual = function (f) {
-    const K = this.K, cr = this.cr; if (K.form !== f) { const was = K.form; K.form = f; cr.setForm(f); if (f >= 1 && was < 1) { this.audio.roar(K.pos); this.P.shake = 1.5; } }
-    const ph = Math.min(2, this.S.anger >= 60 ? 2 : this.S.anger >= 30 ? 1 : 0); if (cr.phase !== ph) cr.setPhase(ph);
+    const K = this.K, cr = this.cr, S = this.S;
+    if (K.form !== f) { const was = K.form; K.form = f; cr.setForm(f); if (f >= 1 && was < 1) { this.audio.roar(K.pos); this.P.shake = 1.5; this.buzz([200, 80, 200]); } }
+    const ph = Math.min(2, S.anger >= 60 ? 2 : S.anger >= 30 ? 1 : 0); if (cr.phase !== ph) cr.setPhase(ph);
+    // transformación progresiva (el gato se estira y se rompe, el monstruo brota)
+    if (S.transform > 0 && K.form < 1) { cr.setMorph(1 - S.transform / 5.5); if (!this._trFx) { this._trFx = true; this.buzz([60, 40, 60, 40, 300]); } }
+    else if (cr.morph > 0 && K.form < 1) { cr.setMorph(0); this._trFx = false; }
     cr.root.position.copy(K.pos); cr.root.rotation.y = K.yaw;
-    if (this.S.transform > 0) { cr.root.position.x += (Math.random() - .5) * .05; cr.root.position.z += (Math.random() - .5) * .05; }
+    if (S.transform > 0) { cr.root.position.x += (Math.random() - .5) * .05; cr.root.position.z += (Math.random() - .5) * .05; }
+    // aturdido por la luz UV
+    if (K.stun > 0 && !(cr.stun > 0)) { this.say('¡La luz violeta la quema! ¡Corre!', 'sys', 2200); this.buzz(60); }
+    cr.stun = K.stun || 0;
+    // la cabeza del monstruo sigue al jugador más cercano
+    if (K.form >= 1) { let best = null, bd = 15; for (const p of this.allPlayers()) { if (p.down || p.hidden) continue; const d = Math.hypot(p.pos.x - K.pos.x, p.pos.z - K.pos.z); if (d < bd) { bd = d; best = p.pos; } } cr.look = best; }
+  };
+  P.stunMonster = function () {
+    const K = this.K; if (!this.monster || K.stun > 0 || K.uvCd > 0 || this.S.transform > 0) return;
+    K.stun = 2.5; K.uvCd = 25; K.path = []; this.bsfx('shriek', K.pos);
+    if (K.state === 'chase') { K.state = 'search'; K.searchT = 6; K.hideQ = null; }
+    if (this.D.battery) this.P.bat = Math.max(0, this.P.bat - 6);
   };
   P.updateRemote = function (dt) {
     for (const [i, r] of this.remote) {
       const av = r.av; av.position.x = lerp(av.position.x, r.tx, Math.min(1, dt * 12)); av.position.y = lerp(av.position.y, r.ty, Math.min(1, dt * 12)); av.position.z = lerp(av.position.z, r.tz, Math.min(1, dt * 12));
       let dy = r.yaw - av.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); av.rotation.y += dy * Math.min(1, dt * 12);
-      av.visible = !r.hid; av.userData.beam.visible = r.fl && !r.down; av.userData.body.rotation.z = r.down ? Math.PI / 2 : 0; av.userData.body.position.y = r.down ? .3 : .85 - (r.crouch || 0) * .35; av.userData.head.position.y = r.down ? .3 : 1.55 - (r.crouch || 0) * .5;
+      const mv = Math.hypot(r.tx - av.position.x, r.tz - av.position.z); r.spd = lerp(r.spd || 0, Math.min(6, mv * 8), Math.min(1, dt * 6));
+      av.visible = !r.hid; av.userData.beam.visible = r.fl && !r.down; av.userData.animate(dt, r.spd, r.crouch || 0, r.down);
     }
-    const pl = $('party'); if (this.multi) pl.innerHTML = this.players.map(p => { const me = p.idx === this.myIdx; const d = me ? this.P.down : this.remote.get(p.idx)?.down; return `<div style="color:${p.color}">${p.name}${me ? ' (tú)' : ''} ${d ? '☠ herido' : ''}</div>`; }).join('');
+    this.partyT = (this.partyT || 0) - dt;
+    if (this.multi && this.partyT <= 0) { this.partyT = .5; const h = this.players.map(p => { const me = p.idx === this.myIdx; const d = me ? this.P.down : this.remote.get(p.idx)?.down; return `<div style="color:${p.color}">${p.name}${me ? ' (tú)' : ''} ${d ? '☠ herido' : ''}</div>`; }).join(''); if (h !== this.hudC.party) { this.hudC.party = h; $('party').innerHTML = h; } }
   };
 
   /* ================= LUCES ================= */
@@ -195,11 +260,9 @@ export function installLoop(Game) {
     if (K.state === 'chase' && this.monster) f = Math.max(f, .9);
     if (this.P.down) f = .6; this.fear = lerp(this.fear || 0, f, Math.min(1, dt * 2));
     this.audio.setFear(clamp(this.fear + ph * .08, 0, 1));
-    this.beatT -= dt; if (this.fear > .15 && this.beatT <= 0) { this.beatT = lerp(1.1, .38, this.fear); this.audio.beat(.35 + this.fear * .5); }
+    this.beatT -= dt; if (this.fear > .15 && this.beatT <= 0) { this.beatT = lerp(1.1, .38, this.fear); this.audio.beat(.35 + this.fear * .5); if (this.fear > .6) this.buzz(22); }
     const vf = clamp(this.fear, 0, 1);
-    if (Math.abs((this._vf || 0) - vf) > .03) { this._vf = vf; $('vig').style.background = `radial-gradient(ellipse at center,transparent ${38 - vf * 18}%,rgba(${Math.round(vf * 50)},0,0,${.88 + vf * .1}) 100%)`; this.canvas.style.filter = `contrast(${1.12 + vf * .2}) saturate(${.85 - vf * .45})`; }
-    // grano
-    this.gt = (this.gt || 0) + 1; if (this.gt % 3 === 0) { const c = this.grainCtx, id = c.createImageData(160, 90), q = id.data; for (let i = 0; i < q.length; i += 4) { const v = Math.random() * 255; q[i] = q[i + 1] = q[i + 2] = v; q[i + 3] = 255; } c.putImageData(id, 0, 0); }
+    if (Math.abs((this._vf ?? -1) - vf) > .04) { this._vf = vf; $('vig').style.background = `radial-gradient(ellipse at center,transparent ${38 - vf * 18}%,rgba(${Math.round(vf * 50)},0,0,${.88 + vf * .1}) 100%)`; if (this.quality >= 2) this.canvas.style.filter = `contrast(${1.12 + vf * .2}) saturate(${.85 - vf * .45})`; }
     // susurros / sustos ambientales
     this.ambT -= dt;
     if (this.ambT <= 0) {
@@ -207,7 +270,7 @@ export function installLoop(Game) {
       const pp = this.P.pos, off = new V3((Math.random() - .5) * 8, 1, (Math.random() - .5) * 8).add(pp), r = Math.random();
       if (r < .25) this.audio.whisper(off); else if (r < .45) this.audio.creak(off, .3); else if (r < .62) this.audio.thud(off, .5);
       else if (r < .75 && ph >= 1) this.audio.meow(off.clone().add(new V3(6, 0, 6)), Math.min(ph, 2), .22);
-      else if (r < .9) { for (let i = 0; i < 4; i++) setTimeout(() => this.audio.step(.3, off.clone().add(new V3(0, 3.5, 0))), i * 520); }
+      else if (r < .9) { for (let i = 0; i < 4; i++) setTimeout(() => this.running && this.audio.step(.3, off.clone().add(new V3(0, 3.5, 0))), i * 520); }
       else if (!this.settings.reduce) K.flicker = 1.2;
     }
   };
@@ -248,6 +311,7 @@ export function installLoop(Game) {
 
   P.updateHost = function (dt) {
     const K = this.K, S = this.S, D = this.D, W = this.W; if (this.ended) return;
+    K.uvCd = Math.max(0, K.uvCd - dt); if (K.stun > 0) K.stun = Math.max(0, K.stun - dt);
     const t = this.activeTask(), players = this.allPlayers();
     const alive = players.filter(p => !p.down);
     /* ---- enojo ---- */
@@ -261,9 +325,9 @@ export function installLoop(Game) {
         if (dist < 8 && dist > .3 && Math.abs(K.pos.y - p.pos.y) < 2) { const fx = p.local ? -Math.sin(this.P.yaw) : -Math.sin(p.yaw), fz = p.local ? -Math.cos(this.P.yaw) : -Math.cos(p.yaw); if ((dx * fx + dz * fz) / dist > .94) { S.anger += 1.1 * D.angerMul * dt; if (!K.glare) { K.glare = true; this.say('Mishi entrecierra los ojos: la luz la molesta.', 'sys', 1800); } } else K.glare = false; }
       }
       // desesperación: frases
-      if (t) { const des2 = this.desp(), idx = des2 > .9 ? 3 : des2 > .6 ? 2 : des2 > .3 ? 1 : 0; if (idx > S.said) { S.said = idx; if (S.anger >= 20) { const depth = clamp(.15 + (S.anger - 20) / 90, .15, .75); const key = t.id === 'leche' && idx < 3 ? 'leche_' + (idx - 1) : null; this.catSay(t.say[Math.min(2, idx - 1)], depth, key); K.flicker = .8; } else if (idx > 0) { this.bsfx('meow', K.pos); this.say(`Mishi maúlla con insistencia: quiere ${t.name}.`); } } }
+      if (t) { const des2 = this.desp(), idx = des2 > .9 ? 3 : des2 > .6 ? 2 : des2 > .3 ? 1 : 0; if (idx > S.said) { S.said = idx; if (S.anger >= 20) { const depth = clamp(.15 + (S.anger - 20) / 90, .15, .75); const li = Math.min(2, idx - 1); this.catSay(t.say[li], depth, `${t.id}_${li}`); K.flicker = .8; } else if (idx > 0) { this.bsfx('meow', K.pos); this.say(`Mishi maúlla con insistencia: quiere ${t.name}.`); } } }
       S.anger = clamp(S.anger, 0, 100);
-      if (S.anger >= 99 && S.transform <= 0) { S.transform = 5.5; K.state = 'transform'; this.catSay('Ya… no… soy… buena…', 1, 'trans'); this.bsfx('growl', K.pos); }
+      if (S.anger >= 99 && S.transform <= 0) { S.transform = 5.5; K.state = 'transform'; this.catSay('Ya… no… soy… ¡BUENA!', 1, 'trans'); this.bsfx('transform', K.pos); }
     }
     if (S.transform > 0) {
       S.transform -= dt; K.speed = 0; K.mood = 1; K.flicker = .5; this.P.shake = Math.max(this.P.shake, .5 * (1 - S.transform / 5.5));
@@ -282,7 +346,7 @@ export function installLoop(Game) {
     K.meowT -= dt; if (K.meowT <= 0) { K.meowT = (ph === 0 ? 14 : ph === 1 ? 9 : 6) + Math.random() * 10; this.bsfx('meow', K.pos); }
     if (ph >= 1) { K.whisperT -= dt; if (K.whisperT <= 0) { K.whisperT = 14 + Math.random() * 14; this.bsfx('whisper', K.pos); if (S.anger >= 45) { K.flicker = .7; } } }
     K.voiceCd -= dt;
-    if (S.anger >= 45 && K.voiceCd <= 0) { K.voiceCd = 20 + Math.random() * 20 - ph * 4; this.catSay(CAT_LINES[Math.floor(Math.random() * CAT_LINES.length)], clamp(.2 + (S.anger - 45) / 100, .2, .75)); }
+    if (S.anger >= 45 && K.voiceCd <= 0) { K.voiceCd = 20 + Math.random() * 20 - ph * 4; const i = Math.floor(Math.random() * CAT_LINES.length); this.catSay(CAT_LINES[i], clamp(.2 + (S.anger - 45) / 100, .2, .75), 'gen_' + i); }
     if (!near) { K.speed = 0; return; }
     const nl = this.W.levelOfY(near.pos.y + .5);
     if (ph === 0) { // sigue con cariño
@@ -303,6 +367,7 @@ export function installLoop(Game) {
   P.monsterBehaviour = function (dt, players, alive) {
     const K = this.K, D = this.D, W = this.W, S = this.S;
     K.mood = 1; K.huntT = (K.huntT || 0) + dt; K.atkCd = (K.atkCd || 0) - dt; K.voiceCd -= dt;
+    if (K.stun > 0) { K.speed = 0; return; } // aturdida por la luz UV
     const Lk = W.levelOfY(K.pos.y + .5);
     // visión
     let seen = null, sd = 1e9;
@@ -315,14 +380,14 @@ export function installLoop(Game) {
       if (dist < sd) { sd = dist; seen = p; }
     }
     if (seen) {
-      if (K.state !== 'chase') { this.bsfx('roar', K.pos); K.state = 'chase'; if (K.voiceCd <= 0) { K.voiceCd = 15; this.catSay(MON_LINES[Math.floor(Math.random() * MON_LINES.length)], 1); } }
+      if (K.state !== 'chase') { this.bsfx(Math.random() < .6 ? 'roar' : 'shriek', K.pos); K.state = 'chase'; K.runT = 0; if (K.voiceCd <= 0) { K.voiceCd = 15; const i = Math.floor(Math.random() * MON_LINES.length); this.catSay(MON_LINES[i], 1, 'caza_' + i); } }
       K.loseT = 0; K.lastSeen = { x: seen.pos.x, z: seen.pos.z, L: W.levelOfY(seen.pos.y + .5) }; K.chasing = seen;
       // un jugador que se esconde a la vista: lo recuerda
     } else if (K.state === 'chase') { K.loseT += dt; if (K.loseT > 3.2) { K.state = 'search'; K.searchT = 14; K.path = []; K.hideQ = null; } }
     const spd = D.chase * (K.state === 'chase' ? 1 : 0.55);
     if (K.state === 'chase') {
       const tgt = K.lastSeen; this.moveTo(K, tgt.x, tgt.z, tgt.L, spd, dt, .3);
-      if (seen && sd < 1.3 && K.atkCd <= 0) { K.atkCd = 2.5; this.bsfx('roar', K.pos); if (seen.local) this.hurt(2, 'mon'); else this.net && this.net.send({ t: 'hit', idx: seen.idx, dmg: 2, src: 'mon' }); K.state = 'search'; K.searchT = 8; K.path = []; }
+      if (seen && sd < 1.3 && K.atkCd <= 0) { K.atkCd = 2.5; this.bsfx('lunge', K.pos); if (seen.local) this.hurt(2, 'mon'); else this.net && this.net.send({ t: 'hit', idx: seen.idx, dmg: 2, src: 'mon' }); K.state = 'search'; K.searchT = 8; K.path = []; }
     } else if (K.state === 'investigate') {
       K.invT = (K.invT || 0) + dt; const tg = K.target; this.moveTo(K, tg.x, tg.z, tg.L, D.chase * .72, dt, .5);
       if (Math.hypot(K.pos.x - tg.x, K.pos.z - tg.z) < 1.5 || K.invT > 18) { K.state = 'search'; K.searchT = 12; K.lastSeen = tg; K.path = []; K.hideQ = null; }
@@ -335,7 +400,7 @@ export function installLoop(Game) {
           K.inspT = (K.inspT || 0) + dt; K.speed = 0; if (K.inspT === dt) { this.bsfx('scrape', h.pos); this.bsfx('growl', K.pos); }
           if (K.inspT > 2.2) { K.inspT = 0; K.hideQ.shift(); K.checked.push(h.id); h.hp++;
             for (const idx of h.occ.slice()) { const p = players.find(q => q.idx === idx); if (!p) continue; const pFind = h.hp >= 3 && D.hideBreak ? 1 : p.hb ? (D.hideBreak ? .35 : .12) : (D.hideBreak ? .9 : .6);
-              if (Math.random() < pFind) { this.bsfx('roar', K.pos); if (p.local) { this.leaveHide(); this.hurt(2, 'mon'); } else this.net && this.net.send({ t: 'hit', idx, dmg: 2, src: 'mon' }); } }
+              if (Math.random() < pFind) { this.bsfx('lunge', K.pos); if (p.local) { this.leaveHide(); this.hurt(2, 'mon'); } else this.net && this.net.send({ t: 'hit', idx, dmg: 2, src: 'mon' }); } }
             setTimeout(() => { if (K.checked.length > 3) K.checked = []; }, 20000); }
         }
       } else { K.speed = 0; if (K.searchT <= 0) { K.state = 'roam'; K.path = []; K.checked = []; } }
@@ -343,10 +408,34 @@ export function installLoop(Game) {
     } else { // roam
       if (!K.path.length || K.pathT < 0) { const a = alive[Math.floor(Math.random() * alive.length)]; let poi; if (a && Math.random() < .5) { const L = W.levelOfY(a.pos.y + .5); const c = POI.filter(p => p[2] === L).sort((q, w) => Math.hypot(q[0] - a.pos.x, q[1] - a.pos.z) - Math.hypot(w[0] - a.pos.x, w[1] - a.pos.z)); poi = c[Math.floor(Math.random() * Math.min(3, c.length))] || POI[0]; } else poi = POI[Math.floor(Math.random() * POI.length)]; K.pathT = 1.5; this.setPath(K, poi[0], poi[1], poi[2]); if (!K.path.length) K.pathT = .5; }
       K.pathT -= dt; this.follow(K, D.chase * .5, dt); this.openDoorsNear(K);
-      if (K.huntT > 1 && K.voiceCd <= 0 && alive.some(p => Math.hypot(p.pos.x - K.pos.x, p.pos.z - K.pos.z) < 22)) { K.voiceCd = 24 + Math.random() * 16; this.catSay(MON_LINES[Math.floor(Math.random() * MON_LINES.length)], 1, 'caza_' + (Math.random() < .5 ? 0 : 1)); }
+      if (K.huntT > 1 && K.voiceCd <= 0 && alive.some(p => Math.hypot(p.pos.x - K.pos.x, p.pos.z - K.pos.z) < 22)) { K.voiceCd = 24 + Math.random() * 16; const i = Math.floor(Math.random() * MON_LINES.length); this.catSay(MON_LINES[i], 1, 'caza_' + i); }
     }
     // gruñidos y pasos pesados
-    K.stepT = (K.stepT || 0) - dt; if (K.speed > .5 && K.stepT <= 0) { K.stepT = .55 / (K.speed / 2); this.audio.thud(K.pos.clone(), .35 + K.speed * .05); }
+    K.stepT = (K.stepT || 0) - dt; K.runT = (K.runT || 0) - dt;
+    if (K.state === 'chase' && K.speed > 2.5) { if (K.runT <= 0) { K.runT = 2.6; this.bsfx('mrun', K.pos); } }
+    else if (K.speed > .5 && K.stepT <= 0) { K.stepT = .55 / (K.speed / 2); this.audio.thud(K.pos.clone(), .35 + K.speed * .05); }
+    // vibración cuando te persigue de cerca
+    if (K.state === 'chase' && K.chasing?.local && Math.hypot(this.P.pos.x - K.pos.x, this.P.pos.z - K.pos.z) < 6) { this._chB = (this._chB || 0) - dt; if (this._chB <= 0) { this._chB = .9; this.buzz(35); } }
+  };
+
+  /* ================= POLTERGEIST (anfitrión) ================= */
+  P.poltergeist = function (dt) {
+    if (this.ended || this.S.transform > 0) return;
+    this.poltT -= dt * (1 + this.phase * .45); if (this.poltT > 0) return;
+    this.poltT = 38 + Math.random() * 34;
+    const ps = this.allPlayers().filter(p => !p.down && !p.hidden), tgt = ps[Math.floor(Math.random() * ps.length)]; if (!tgt) return;
+    const W = this.W, L = W.levelOfY(tgt.pos.y + .5), tp = tgt.pos, r = Math.random(), dist = (q) => Math.hypot(q.x - tp.x, q.z - tp.z);
+    if (r < .4) { // una puerta se cierra de golpe cerca de ti
+      const ds = Object.values(W.doors).filter(d => d.open && d.lvl === L && !d.key && d.id !== 'front' && dist(d.pos) < 9 && dist(d.pos) > 1.8);
+      if (ds.length) { const d = ds[Math.floor(Math.random() * ds.length)]; this.emit({ e: 'door', id: d.id, open: false, slam: true }); this.bsfx('slam', d.pos); this.addAnger(.5); return; }
+    }
+    if (r < .7 && this.phase >= 1 && W.lamps.filter(l => l.broken).length < 4) { // una bombilla revienta (máx. 4 por partida)
+      const ls = W.lamps.map((l, i) => ({ l, i })).filter(o => o.l.on && !o.l.broken && W.levelOfY(o.l.pos.y - 1) === L && dist(o.l.pos) < 10);
+      if (ls.length > 1) { const o = ls[Math.floor(Math.random() * ls.length)]; this.emit({ e: 'bulb', i: o.i }); this.bsfx('bulb', o.l.pos); this.K.flicker = .6; return; }
+    }
+    // susurros o golpes justo detrás de ti
+    const yaw = tgt.yaw || 0, back = new V3(tp.x + Math.sin(yaw) * 2.5, tp.y + 1.4, tp.z + Math.cos(yaw) * 2.5);
+    if (Math.random() < .5) this.bsfx('whisper', back); else { this.bsfx('thud', back.setY(tp.y + 4)); setTimeout(() => this.running && this.bsfx('thud', back), 600); }
   };
 
   /* ============ DEBUG ============ */

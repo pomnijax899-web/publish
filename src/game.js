@@ -3,6 +3,8 @@ import { buildWorld, Y } from './world.js';
 import { buildHouse } from './props.js';
 import { makeCreature, makeAvatar } from './creature.js';
 import { AudioEngine } from './audio.js';
+import { createFx } from './fx.js';
+import { Mobile } from './mobile.js';
 import { mulberry32, clamp, nameSprite } from './util.js';
 import { COLORS } from './net.js';
 
@@ -29,26 +31,35 @@ const POI = [[12, 4, 1], [4, 4, 1], [21, 4, 1], [12, 9, 1], [4.5, 12.5, 1], [11,
 export class Game {
   constructor(canvas) {
     this.canvas = canvas;
-    this.R = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.R.shadowMap.enabled = true; this.R.shadowMap.type = THREE.PCFShadowMap;
+    this.R = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.R.shadowMap.enabled = true; this.R.shadowMap.type = THREE.PCFShadowMap; this.R.shadowMap.autoUpdate = true;
     this.R.toneMapping = THREE.ACESFilmicToneMapping; this.R.toneMappingExposure = 1.15;
     this.cam = new THREE.PerspectiveCamera(72, 1, 0.05, 90);
     this.audio = new AudioEngine();
-    this.settings = { sens: 1, quality: 1, reduce: false, subs: true, vol: .9 };
+    this.settings = { sens: 1, quality: 1, reduce: false, subs: true, vol: .9, dynres: true, vibrate: true };
     this.running = false; this.paused = false; this.modalOpen = false;
-    this.keys = {}; this.look = { dx: 0, dy: 0 }; this.touch = { mx: 0, mz: 0 };
-    this.clock = new THREE.Clock(); this.fear = 0;
+    this.keys = {}; this.look = { dx: 0, dy: 0 }; this.touch = { mx: 0, mz: 0, run: false };
+    this.lastT = performance.now(); this.fear = 0; this._lookDX = 0; this._lookDY = 0;
+    this.pr = 1; this.ft = 1 / 60; this.drT = 0; this.fps = 60; this._fpsN = 0; this._fpsT = 0;
     addEventListener('resize', () => this.resize());
     this.bindInput();
-    this.grainCtx = $('grain').getContext('2d');
+    this.mobile = new Mobile(this);
     this.R.setAnimationLoop(() => this.frame());
   }
+  /** resolución máxima por calidad; la resolución dinámica baja desde aquí para sostener 60 fps */
+  prMax() { const d = devicePixelRatio || 1; return [Math.min(d, 1), Math.min(d, 1.5), Math.min(d, 2)][this.settings.quality] ?? 1; }
   resize() {
-    const q = [0.7, 1, Math.min(devicePixelRatio, 1.5)][this.settings.quality] ?? 1;
-    this.R.setPixelRatio(q); this.R.setSize(innerWidth, innerHeight, false);
+    if (!this.settings.dynres || this.pr > this.prMax()) this.pr = this.prMax();
+    this.R.setPixelRatio(this.pr); this.R.setSize(innerWidth, innerHeight, false);
     this.cam.aspect = innerWidth / innerHeight; this.cam.updateProjectionMatrix();
   }
-  applySettings(s) { Object.assign(this.settings, s); this.resize(); if (this.audio.master) this.audio.master.gain.value = this.settings.vol; if (this.flash) { const ms = [512, 1024, 1536][this.settings.quality] ?? 1024; this.flash.shadow.mapSize.set(ms, ms); this.flash.shadow.map?.dispose(); this.flash.shadow.map = null; } }
+  applySettings(s) {
+    Object.assign(this.settings, s); this.resize(); this.audio.vol = this.settings.vol; if (this.audio.master) this.audio.master.gain.value = this.settings.vol;
+    document.body.classList.toggle('hq', this.settings.quality >= 2);
+    if (this.flash) { const ms = [256, 512, 1024][this.settings.quality] ?? 512; this.flash.shadow.mapSize.set(ms, ms); this.flash.shadow.map?.dispose(); this.flash.shadow.map = null; }
+  }
+  /** vibración háptica (móvil / APK) */
+  buzz(p) { if (this.settings.vibrate && navigator.vibrate) try { navigator.vibrate(p); } catch (e) { } }
 
   /* ============ INICIO ============ */
   start(cfg) {
@@ -56,39 +67,45 @@ export class Game {
     const { seed, diff, myIdx, isHost, net, players } = cfg;
     this.net = net; this.isHost = isHost; this.myIdx = myIdx; this.D = DIFFS[diff]; this.diff = diff; this.multi = !!net;
     this.rng = mulberry32(seed); this.scene = new THREE.Scene();
+    const q = this.quality = this.settings.quality;
     this.scene.background = new THREE.Color(0x020203); this.scene.fog = new THREE.FogExp2(0x030304, 0.085);
-    this.amb = new THREE.AmbientLight(0x3a3f55, 0.55); this.scene.add(this.amb); this.scene.add(new THREE.HemisphereLight(0x303850, 0x120808, 0.3));
-    this.W = buildWorld(this.scene); this.I = buildHouse(this.W, mulberry32(seed + 7));
+    this.amb = new THREE.AmbientLight(0x3a3f55, q ? 0.55 : 0.7); this.scene.add(this.amb); this.hemi = new THREE.HemisphereLight(0x303850, 0x120808, 0.3); this.scene.add(this.hemi);
+    this.W = buildWorld(this.scene, q); this.I = buildHouse(this.W, mulberry32(seed + 7));
     this.scene.add(this.cam);
-    // linterna
-    this.flash = new THREE.SpotLight(0xfff0cc, 120, 28, 0.5, 0.55, 1.6); this.flash.castShadow = true; this.flash.shadow.bias = -0.0008; this.flash.shadow.mapSize.set(1024, 1024);
+    // linterna (sombras solo en calidad media/alta)
+    this.R.shadowMap.enabled = q >= 1;
+    this.flash = new THREE.SpotLight(0xfff0cc, 120, 28, 0.5, 0.55, 1.6); this.flash.castShadow = q >= 1; this.flash.shadow.bias = -0.0008; const ms = [256, 512, 1024][q] ?? 512; this.flash.shadow.mapSize.set(ms, ms);
     this.flash.position.set(0.15, -0.1, 0); this.cam.add(this.flash); this.flashT = new THREE.Object3D(); this.flashT.position.set(0.15, -0.1, -5); this.cam.add(this.flashT); this.flash.target = this.flashT;
-    this.pool = [0, 1, 2, 3].map(() => { const l = new THREE.PointLight(0xffc27a, 0, 15, 1.8); this.scene.add(l); return l; });
-    this.cr = makeCreature(); this.scene.add(this.cr.root);
+    this.pool = Array.from({ length: q ? 4 : 2 }, () => { const l = new THREE.PointLight(0xffc27a, 0, 15, 1.8); this.scene.add(l); return l; });
+    this.cr = makeCreature(q); this.scene.add(this.cr.root);
+    this.fx = createFx(this);
     // estado
     this.S = { inv: new Set(), done: {}, F: {}, taken: new Set(), anger: 4, taskT: 0, said: 0, journal: [], read: new Set(), time: 0, throwables: 3, transform: 0, endT: 0, pet: 0 };
     this.S.sackIdx = Math.floor(this.rng() * 3);
-    this.P = { pos: new V3(12, 0, 3.2), vy: 0, yaw: 0, pitch: 0, crouch: 0, hp: 2, down: false, hidden: null, breath: 100, holding: false, flashOn: true, uv: false, bat: 100, bob: 0, stepD: 0, vel: new V3(), hurt: 0, shake: 0, revT: 0 };
+    this.P = { pos: new V3(12, 0, 3.2), vy: 0, yaw: 0, pitch: 0, crouch: 0, hp: 2, down: false, hidden: null, breath: 100, holding: false, flashOn: true, uv: false, bat: 100, bob: 0, stepD: 0, vel: new V3(), hurt: 0, shake: 0, revT: 0, stam: 100, tired: false, recoil: 0, jump: null, fov: 72, voice: myIdx % 2 };
     this.P.pos.y = 0; this.P.pos.z = 3.2;
     this.remote = new Map();
     this.players = players || [{ idx: 0, name: 'Tú', color: COLORS[0] }];
-    for (const p of this.players) if (p.idx !== myIdx) { const av = makeAvatar(p.color); const sp = nameSprite(p.name, p.color); sp.position.y = 2.0; av.add(sp); this.scene.add(av); this.remote.set(p.idx, { av, tx: 12, ty: 0, tz: 3, yaw: 0, name: p.name, down: false, fl: true, hid: false, color: p.color, hp: 2 }); }
+    for (const p of this.players) if (p.idx !== myIdx) { const av = makeAvatar(p.color); const sp = nameSprite(p.name, p.color); sp.position.y = 2.0; av.add(sp); this.scene.add(av); this.remote.set(p.idx, { av, tx: 12, ty: 0, tz: 3, yaw: 0, name: p.name, down: false, fl: true, hid: false, color: p.color, hp: 2, spd: 0 }); }
     // criatura
-    this.K = { pos: new V3(12.8, 0, 2.6), yaw: 3, path: [], pathT: 0, state: 'follow', st: 0, speed: 0, target: null, meowT: 6, lastSeen: null, loseT: 0, mem: null, scratchCd: 0, hideCheck: 0, noiseQ: [], whisperT: 10, flicker: 0, voiceCd: 12, mood: 0, huntSight: 0, form: 0 };
+    this.K = { pos: new V3(12.8, 0, 2.6), yaw: 3, path: [], pathT: 0, state: 'follow', st: 0, speed: 0, target: null, meowT: 6, lastSeen: null, loseT: 0, mem: null, scratchCd: 0, hideCheck: 0, noiseQ: [], whisperT: 10, flicker: 0, voiceCd: 12, mood: 0, huntSight: 0, form: 0, stun: 0, uvCd: 0 };
+    this.poltT = 30 + Math.random() * 20; this.hudC = {};
     this.cr.root.position.copy(this.K.pos);
     this.sendT = 0; this.catT = 0; this.stepT = 0; this.beatT = 0; this.ambT = 25; this.thrown = []; this.interactT = null;
     this.hudSet(true); this.resize(); this.setSubs('');
     $('menu').classList.add('hidden'); $('mp').classList.add('hidden'); $('end').classList.add('hidden');
-    this.running = true; this.paused = false; this.clock.start();
-    this.audio.init(); this.audio.loadClips(['leche_0', 'leche_1', 'gen_0', 'gen_1', 'gen_2', 'gen_3', 'trans', 'caza_0', 'caza_1']);
+    this.running = true; this.paused = false; this.lastT = performance.now(); this.pr = this.prMax(); this.resize();
+    this.audio.init(); this.audio.onLoaded = () => { if (this.running) { this.audio.startRain(); this.audio.setRain(this.fx.rainOn); } }; this.audio.loadAll(); if (this.audio.has('sfx/lluvia')) this.audio.onLoaded();
     this.toast = ''; this.startT = performance.now();
     this.say('Cuidar a Mishi hasta el amanecer. Solo eso.', 'sys');
+    this.mobile.onStart();
     if (!this.touchMode) this.lock();
     this.updateObjective(); window.__game = this;
   }
   stop(silent) {
-    this.running = false;
-    if (this.scene) { this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); }); }
+    this.running = false; this.audio.stopRain(); if (this.fx) { this.fx.dispose(); this.fx = null; }
+    if (this.scene) { this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && !Array.isArray(o.material)) { o.material.map?.dispose(); o.material.dispose(); } }); }
+    this.mobile?.onStop();
     if (!silent) { this.hudSet(false); }
     if (document.pointerLockElement) document.exitPointerLock();
     $('hidev').style.display = 'none'; $('blackout').style.opacity = 0;
@@ -114,34 +131,6 @@ export class Game {
     addEventListener('mousemove', (e) => { if (document.pointerLockElement === this.canvas && !this.paused) { this.look.dx += e.movementX; this.look.dy += e.movementY; } });
     this.canvas.addEventListener('click', () => { if (this.running && !this.paused && !this.modalOpen) this.lock(); });
     document.addEventListener('pointerlockchange', () => { if (this.running && !document.pointerLockElement && !this.modalOpen && !this.journalOpen && !this.ended && !this.touchMode) this.setPause(true); });
-    // táctil
-    const joy = $('joy'); let jid = null, lid = null, lx = 0, ly = 0;
-    const detect = () => { this.touchMode = true; $('touch').style.display = 'block'; this.buildTouchButtons(); };
-    addEventListener('touchstart', () => { if (!this.touchMode) detect(); }, { once: true, passive: true });
-    $('touch').addEventListener('touchstart', (e) => {
-      for (const t of e.changedTouches) {
-        const r = joy.getBoundingClientRect();
-        if (t.clientX < innerWidth * .4 && jid === null) { jid = t.identifier; this.joyC = { x: r.left + 65, y: r.top + 65 }; }
-        else if (t.clientX >= innerWidth * .4 && t.target === $('touch') && lid === null) { lid = t.identifier; lx = t.clientX; ly = t.clientY; }
-      }
-    }, { passive: true });
-    $('touch').addEventListener('touchmove', (e) => {
-      for (const t of e.changedTouches) {
-        if (t.identifier === jid) { const dx = clamp((t.clientX - this.joyC.x) / 55, -1, 1), dz = clamp((t.clientY - this.joyC.y) / 55, -1, 1); this.touch.mx = dx; this.touch.mz = dz; joy.firstElementChild.style.transform = `translate(${dx * 40}px,${dz * 40}px)`; }
-        if (t.identifier === lid) { this.look.dx += (t.clientX - lx) * 1.3; this.look.dy += (t.clientY - ly) * 1.3; lx = t.clientX; ly = t.clientY; }
-      }
-    }, { passive: true });
-    const end = (e) => { for (const t of e.changedTouches) { if (t.identifier === jid) { jid = null; this.touch.mx = this.touch.mz = 0; joy.firstElementChild.style.transform = ''; } if (t.identifier === lid) lid = null; } };
-    $('touch').addEventListener('touchend', end, { passive: true }); $('touch').addEventListener('touchcancel', end, { passive: true });
-  }
-  buildTouchButtons() {
-    const mk = (txt, right, bottom, down, up) => { const b = document.createElement('div'); b.className = 'tb'; b.textContent = txt; b.style.right = right + 'px'; b.style.bottom = bottom + 'px'; b.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); down(); }, { passive: false }); if (up) b.addEventListener('touchend', (e) => { e.preventDefault(); up(); }); $('touch').appendChild(b); };
-    mk('E', 20, 110, () => { this.interact(); this.keys.KeyE = true; }, () => { this.keys.KeyE = false; this.P.revT = 0; });
-    mk('🔦', 20, 190, () => { this.P.flashOn = !this.P.flashOn; });
-    mk('RUN', 100, 40, () => this.keys.ShiftLeft = true, () => this.keys.ShiftLeft = false);
-    mk('SIT', 100, 120, () => this.keys.KeyC = !this.keys.KeyC);
-    mk('…', 180, 40, () => this.keys.Space = true, () => this.keys.Space = false);
-    mk('Q', 180, 120, () => this.throwObj()); mk('📖', 20, 270, () => this.toggleJournal());
   }
   setPause(on) { if (this.ended) return; this.paused = on; $('pause').classList.toggle('hidden', !on); if (!on) this.lock(); }
 
@@ -152,7 +141,7 @@ export class Game {
     clearTimeout(this._st); this._st = setTimeout(() => { el.textContent = ''; }, ms);
   }
   setSubs(t) { $('subs').textContent = t; }
-  prompt(t) { if (t !== this._pt) { this._pt = t; $('prompt').innerHTML = t; } }
+  prompt(t) { if (t !== this._pt) { this._pt = t; $('prompt').innerHTML = this.touchMode ? t.replace(/<b>\[[^\]]+\]<\/b>\s?/g, '').replace(/mantén <b>E<\/b>|Mantén E/gi, 'Mantén ✋') : t; } }
   have(id) { return this.S.inv.has(id); }
   get catPos() { return this.K.pos; }
   get phase() { const a = this.S.anger; return this.S.transform > 0 || this.K.form >= 1 || a >= 99 ? 3 : a >= 60 ? 2 : a >= 30 ? 1 : 0; }
@@ -171,7 +160,8 @@ export class Game {
   apply(ev, local) {
     const S = this.S;
     switch (ev.e) {
-      case 'door': { const d = this.W.doors[ev.id]; if (d) { d.open = ev.open; if (!local) this.audio.door(d.pos, false); } break; }
+      case 'door': { const d = this.W.doors[ev.id]; if (d) { d.open = ev.open; d.slam = !!ev.slam; if (!local && !ev.slam) this.audio.door(d.pos, false); } break; }
+      case 'bulb': { const l = this.W.lamps[ev.i]; if (l) { l.broken = true; l.on = false; this.lampT = 0; } break; }
       case 'flag': S.F[ev.k] = ev.v; if (ev.k === 'power') this.powerOn(); break;
       case 'take': { S.taken.add(ev.id); const m = this.W.items[ev.id]; if (m) m.visible = false; break; }
       case 'got': if (ev.id === 'pala') S.inv.add('pala'); else S.inv.add(ev.id); if (!local && NAMES[ev.id]) this.say(`Un compañero encontró: ${NAMES[ev.id]}`); this.updateInv(); break;
@@ -192,10 +182,21 @@ export class Game {
     else if (m.t === 'anger' && this.isHost) this.S.anger = clamp(this.S.anger + m.v, 0, 100);
     else if (m.t === 'say') { this.speakCat(m.text, m.depth, m.key); }
     else if (m.t === 'hit') { if (m.idx === this.myIdx) this.hurt(m.dmg, m.src); }
+    else if (m.t === 'scr') { const r = this.remote.get(m.i); if (r) this.audio.scream(m.k, r.av.position.clone().setY(r.av.position.y + 1.5), m.v, .9); }
+    else if (m.t === 'stun' && this.isHost) this.stunMonster();
     else if (m.t === 'sfx') { const p = new V3(m.x, m.y, m.z); this.sfx(m.k, p); }
     else if (m.t === 'left') { const r = this.remote.get(m.idx); if (r) { this.scene.remove(r.av); this.remote.delete(m.idx); } }
   }
-  sfx(k, p) { const a = this.audio; if (k === 'roar') a.roar(p); else if (k === 'meow') a.meow(p, this.phase); else if (k === 'growl') a.growl(p); else if (k === 'thud') a.thud(p); else if (k === 'whisper') a.whisper(p); else if (k === 'scrape') a.scrape(p); else if (k === 'creak') a.creak(p); else if (k === 'sting') a.sting(); else if (k === 'glass') a.glass(p); }
+  sfx(k, p) {
+    const a = this.audio;
+    switch (k) {
+      case 'roar': a.roar(p); break; case 'shriek': a.roar(p, 1, true); break; case 'meow': a.meow(p, this.phase); break;
+      case 'growl': a.growl(p); break; case 'thud': a.thud(p); break; case 'whisper': a.whisper(p); break; case 'scrape': a.scrape(p); break;
+      case 'creak': a.creak(p); break; case 'sting': a.sting(); break; case 'glass': a.glass(p); break;
+      case 'slam': a.door(p, true); break; case 'bulb': a.bulb(p); break; case 'transform': a.transform(p); break; case 'mrun': a.monsterRun(p); break;
+      case 'lunge': if (this.cr) this.cr.lunge = 1; a.roar(p, 1, Math.random() < .5); break;
+    }
+  }
   bsfx(k, p) { this.sfx(k, p); if (this.net && this.isHost) this.net.send({ t: 'sfx', k, x: p.x, y: p.y, z: p.z }); }
   addAnger(v) { if (this.isHost) this.S.anger = clamp(this.S.anger + v, 0, 100); else if (this.net) this.net.send({ t: 'anger', v }); }
   /** emitir ruido (v 0..1) en una posición */
@@ -411,11 +412,19 @@ export class Game {
     $('obj').innerHTML = `<div class="ch">Capítulo ${c} — ${CHAPTERS[c]}</div><div class="t">${h}</div>${t ? `<div>🐈 Mishi quiere: <b>${t.name}</b></div>` : ''}<div class="ch" style="margin-top:4px">Reliquias ${reli}/4</div>`;
     this.updateInv();
   }
-  powerOn() { this.W.lamps.forEach((l, i) => { if (!(i === 19 || i === 20)) l.on = true; }); this.updateObjective(); }
+  powerOn() { this.W.lamps.forEach((l, i) => { if (!(i === 19 || i === 20) && !l.broken) l.on = true; }); this.lampT = 0; this.updateObjective(); }
+  /** daño: grito real del personaje (se oye en multijugador), susto con giro de cámara hacia el atacante, vibración */
   hurt(dmg, src) {
-    const P = this.P; if (P.down) return; P.hp -= dmg; P.hurt = 1; $('redflash').style.opacity = .9; setTimeout(() => $('redflash').style.opacity = 0, 250);
-    this.audio.sting(.8); this.audio.thud(P.pos, 1); P.shake = 1;
-    if (P.hp <= 0) { P.down = true; this.leaveHide(); this.say(src === 'cat' ? 'Mishi te destrozó…' : 'Estás herido. Pide ayuda.'); this.checkAllDown(); }
+    const P = this.P; if (P.down || this.ended) return; P.hp -= dmg; P.hurt = 1; const dead = P.hp <= 0, K = this.K;
+    $('redflash').style.opacity = .9; setTimeout(() => $('redflash').style.opacity = 0, dead ? 600 : 280);
+    // mira a la cara de lo que te atacó
+    const hp = new V3(K.pos.x, K.pos.y + (this.monster ? 2 : .45), K.pos.z); if (this.cr) { this.cr.root.updateMatrixWorld(true); (this.monster ? this.cr.monHead : this.cr.catHead).getWorldPosition(hp); if (this.monster) hp.y -= .35; }
+    P.jump = { t: 0, dur: dead ? 1.2 : .75, x: hp.x, y: hp.y, z: hp.z, big: this.monster };
+    this.audio.sting(.8); this.audio.thud(P.pos, 1); P.shake = this.monster ? 1.8 : 1; P.recoil = 1;
+    const kind = dead ? 'muerte' : 'dolor'; this.audio.scream(kind, null, P.voice, 1);
+    if (this.net) this.net.send({ t: 'scr', i: this.myIdx, k: kind, v: P.voice });
+    this.buzz(dead ? [160, 60, 320] : [90, 40, 120]);
+    if (dead) { P.down = true; this.leaveHide(); this.say(src === 'cat' ? 'Mishi te destrozó…' : 'Estás herido. Pide ayuda.'); this.checkAllDown(); }
   }
   revive() { const P = this.P; P.down = false; P.hp = 1; this.say('Un compañero te levantó.'); }
   checkAllDown() {

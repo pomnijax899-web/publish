@@ -1,0 +1,13 @@
+{
+  "appId": "com.ashgrove.miau",
+  "appName": "MIAU Ashgrove",
+  "webDir": "dist",
+  "backgroundColor": "#030203",
+  "android": {
+    "backgroundColor": "#030203",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": { "androidScheme": "https" }
+}

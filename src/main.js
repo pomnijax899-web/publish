@@ -1,6 +1,7 @@
 import { Game } from './game.js';
 import { installLoop } from './loop.js';
 import { Net, COLORS } from './net.js';
+import { toggleFullscreen, isNative } from './mobile.js';
 
 installLoop(Game);
 const $ = (id) => document.getElementById(id);
@@ -12,13 +13,28 @@ const show = (id) => { for (const s of ['menu', 'mp', 'how', 'set', 'pause', 'en
 const saved = JSON.parse(localStorage.getItem('ashgrove') || '{}');
 if (saved.name) $('pname').value = saved.name;
 if (saved.diff != null) $('diff').value = saved.diff;
+// calidad automática la primera vez: móviles en Baja (prioriza 60 fps), PC en Media
+if (saved.quality == null) saved.quality = game.mobile.isTouch ? 0 : 1;
+if (saved.v !== 2 && game.mobile.isTouch) saved.quality = 0; // migración: los ajustes viejos de móvil pasan a Baja una vez
+saved.v = 2;
 for (const [k, id] of [['vol', 'sVol'], ['sens', 'sSens'], ['quality', 'sQual']]) if (saved[k] != null) $(id).value = saved[k];
 $('sFlash').checked = !!saved.reduce; $('sSubs').checked = saved.subs !== false;
+$('sDyn').checked = saved.dynres !== false; $('sVib').checked = saved.vibrate !== false; $('sFps').checked = !!saved.fps;
 function applySet() {
-  const s = { vol: +$('sVol').value, sens: +$('sSens').value, quality: +$('sQual').value, reduce: $('sFlash').checked, subs: $('sSubs').checked };
-  game.applySettings(s); localStorage.setItem('ashgrove', JSON.stringify({ ...saved, ...s, name: $('pname').value, diff: $('diff').value }));
+  const s = { vol: +$('sVol').value, sens: +$('sSens').value, quality: +$('sQual').value, reduce: $('sFlash').checked, subs: $('sSubs').checked, dynres: $('sDyn').checked, vibrate: $('sVib').checked, fps: $('sFps').checked };
+  game.applySettings(s); game.showFps = s.fps; $('fps').textContent = '';
+  document.body.classList.toggle('lq', s.quality === 0);
+  localStorage.setItem('ashgrove', JSON.stringify({ ...saved, ...s, name: $('pname').value, diff: $('diff').value }));
 }
-['sVol', 'sSens', 'sQual', 'sFlash', 'sSubs'].forEach(id => $(id).addEventListener('input', applySet)); applySet();
+['sVol', 'sSens', 'sQual', 'sFlash', 'sSubs', 'sDyn', 'sVib', 'sFps'].forEach(id => $(id).addEventListener('input', applySet)); applySet();
+
+// grano de película: una textura de ruido generada una sola vez
+{ const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d'), d = x.createImageData(128, 128); for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; } x.putImageData(d, 0, 0); $('grain').style.backgroundImage = `url(${c.toDataURL()})`; }
+
+// pantalla completa / descarga de la APK (dentro de la app Android no hacen falta)
+const fsOk = !isNative() && (document.fullscreenEnabled || document.webkitFullscreenEnabled);
+for (const id of ['bFs', 'bFs2']) { $(id).classList.toggle('hidden', !fsOk); $(id).onclick = () => toggleFullscreen(); }
+if (isNative()) $('bApk').classList.add('hidden');
 
 const mkSeed = () => (Math.random() * 1e9) | 0;
 $('bSolo').onclick = () => { applySet(); game.start({ seed: mkSeed(), diff: +$('diff').value, myIdx: 0, isHost: true, net: null, players: [{ idx: 0, name: 'Tú', color: COLORS[0] }] }); };
