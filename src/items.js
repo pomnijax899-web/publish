@@ -254,7 +254,39 @@ export function itemBuilders(W, D, M) {
     return g;
   };
 
-  const MAP = { cepillo: B.cepillo, pala: B.pala, leche: B.leche, linterna_uv: B.linterna_uv, llave_maestra: B.llave_maestra, llave_roja: B.llave_roja, llave_jardin: B.llave_jardin, llave_biblioteca: B.llave_biblioteca,
+  /* botín de los cajones */
+  B.venda = () => { // rollo de venda de gasa con la punta suelta y un imperdible
+    const P = parts(), gauze = M._gauze || (M._gauze = tm(canvasTex(128, 128, (x, w) => {
+      x.fillStyle = '#ece6d8'; x.fillRect(0, 0, w, w); x.strokeStyle = 'rgba(150,140,120,.35)'; x.lineWidth = 1;
+      for (let i = 0; i < w; i += 4) { x.beginPath(); x.moveTo(i, 0); x.lineTo(i, w); x.stroke(); x.beginPath(); x.moveTo(0, i); x.lineTo(w, i); x.stroke(); }
+    }, { repeat: true }), { rough: 1 }));
+    const roll = new THREE.CylinderGeometry(.03, .03, .055, 24, 1); roll.rotateZ(Math.PI / 2); roll.translate(0, .03, 0); P.add(roll, gauze);
+    const core = new THREE.CylinderGeometry(.011, .011, .056, 12, 1, true); core.rotateZ(Math.PI / 2); core.translate(0, .03, 0); P.add(core, W.cm(0x8a7a60, { rough: 1, side: THREE.DoubleSide }));
+    const tail = new THREE.PlaneGeometry(.054, .09); tail.rotateX(-Math.PI / 2 + .06); tail.translate(0, .002, .072); P.add(tail, gauze);
+    P.add(new THREE.TorusGeometry(.008, .0012, 5, 14, Math.PI * 1.7), M.chrome, [.012, .004, .1], [Math.PI / 2, 0, 0]);
+    return P.build();
+  };
+  B.canicas = () => { // tres canicas de vidrio con remolino de color
+    const P = parts(), cols = [0x2a7ad8, 0xd83a2a, 0x3ac860];
+    [[0, 0], [.028, .012], [.012, -.026]].forEach(([x, z], i) => {
+      P.add(sph(.0125, 16, 12), glassM, [x, .0125, z]);
+      P.add(new THREE.TorusGeometry(.006, .0022, 6, 12), W.cm(cols[i], { rough: .2, emissive: cols[i], ei: .15 }), [x, .0125, z], [i, i * .7, 0]);
+    });
+    return P.build();
+  };
+  B.nota = () => { // hoja doblada y manchada, escrita a mano
+    const P = parts(), m = M._nota || (M._nota = tm(canvasTex(256, 192, (x, w, h) => {
+      x.fillStyle = '#dccfae'; x.fillRect(0, 0, w, h); x.fillStyle = 'rgba(110,70,30,.18)'; for (let i = 0; i < 6; i++) { x.beginPath(); x.arc(Math.random() * w, Math.random() * h, 8 + Math.random() * 30, 0, 6.3); x.fill(); }
+      scribble(x, 16, 26, w - 32, 7, 21);
+      x.fillStyle = 'rgba(120,10,10,.5)'; x.beginPath(); x.arc(w * .82, h * .8, 9, 0, 6.3); x.fill();
+    }), { rough: .9, side: THREE.DoubleSide }));
+    const a = new THREE.PlaneGeometry(.075, .1); a.rotateX(-Math.PI / 2); a.translate(-.0375, .004, 0);
+    const b = new THREE.PlaneGeometry(.075, .1); b.rotateX(-Math.PI / 2); b.rotateZ(-.25); b.translate(.036, .013, 0);
+    P.add(a, m); P.add(b, m);
+    return P.build();
+  };
+
+  const MAP = { venda: B.venda, canicas: B.canicas, nota: B.nota, cepillo: B.cepillo, pala: B.pala, leche: B.leche, linterna_uv: B.linterna_uv, llave_maestra: B.llave_maestra, llave_roja: B.llave_roja, llave_jardin: B.llave_jardin, llave_biblioteca: B.llave_biblioteca,
     fusible: B.fusible, manta: B.manta, pelota: B.pelota, reliq_luna: B.reliq_luna, reliq_hogar: B.reliq_hogar, reliq_sangre: B.reliq_sangre, reliq_hueso: B.reliq_hueso, agua_dummy: B.agua, agua: B.agua };
   /** devuelve el modelo de un objeto (Group con base en y=0) */
   const item = (id) => (id.startsWith('pila') ? B.pila : MAP[id] || B.pila)();

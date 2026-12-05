@@ -7,7 +7,7 @@ import { mesh } from './decor.js';
  * Construye la casa, el jardín y la capilla con muebles reales (modelos CC0 escaneados) y piezas procedurales
  * detalladas; devuelve los puntos interactivos. Las colisiones de los muebles se ponen aquí (W.col / W.colBox).
  */
-export function buildHouse(W, rng) {
+export function buildHouse(W, rng, lootRng) {
   const I = []; // interactables
   const add = (id, x, y, z, text, r = 1.9) => { I.push({ id, x, y, z, text, r }); };
   const { mat } = W, D = W.decor, M = D.M;
@@ -18,7 +18,9 @@ export function buildHouse(W, rng) {
     const b = Assets.boxes[name]; if (!b) return null;
     return W.model(name, x, y, z, 1, (b.max.y - b.min.y) * s, 1, { rot, fit: 'h', ...o });
   };
-  const node = (g, re) => { let f = null; g?.traverse(o => { if (!f && re.test(o.name)) f = o; }); return f; };
+  const O = (g, name, o) => { W.openable(g, name, o); return g; }; // mueble con puertas / cajones / tapas que se abren
+  /** modelo real que se abre (mismo uso que R) */
+  const RO = (name, x, y, z, rot = 0, s = 1, o = {}, oo = {}) => O(R(name, x, y, z, rot, s, o), name, oo);
   const panel = (pts, axis, at, m, t = .1) => { // muro poligonal (bajo-escalera) en el plano x-y
     const s = new THREE.Shape(pts.map(([u, v]) => new THREE.Vector2(u, v))), g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false });
     const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getY(i));
@@ -29,7 +31,10 @@ export function buildHouse(W, rng) {
   W.slab(0, 0, 10, 13, 16);                                    // sótano
   W.slab(1, 0, 0, 26, 14); W.slab(1, 0, 14, 2.5, 16); W.slab(1, 7.5, 14, 26, 16); // planta baja (hueco escalera sótano)
   W.slab(2, 0, 0, 26, 14); W.slab(2, 0, 14, 14.4, 16); W.slab(2, 19.2, 14, 26, 16); // planta alta (hueco escalera)
-  W.slab(3, 0, 0, 26, 16, { walk: false }); W.surfaces.push({ x1: 21, z1: 10, x2: 26, z2: 16, y: A, lvl: 3 }); // ático
+  // ático: el hueco de la escalera (sala de costura → ático) atraviesa la losa
+  const AH = [23.25, 11.2, 24.25, 14.6];
+  W.slab(3, 0, 0, 26, 16, { walk: false, holes: [AH] });
+  for (const [x1, z1, x2, z2] of W.subRects([21, 10, 26, 16], [AH])) W.surfaces.push({ x1, z1, x2, z2, y: A, lvl: 3 });
   // suelo propio de cada cuarto (parquet en espiga, baldosas, mosaico…)
   const fl = (x1, z1, x2, z2, y, m) => W.floorPlane(x1, z1, x2, z2, y + .003, m);
   fl(8, 0, 26, 8, 0, mat.parquet); fl(21, 10, 26, 16, 0, mat.parquet);
@@ -87,11 +92,21 @@ export function buildHouse(W, rng) {
   D.rail(14.4, 13.95, U, 19.2, 13.95, U); D.rail(14.38, 14.05, U, 14.38, 15.85, U);
   W.portals.push({ a: { L: 0, x: 3.25, z: 13.25 }, b: { L: 1, x: 8.25, z: 15.25 }, via: [[2.9, 15.0], [7.2, 15.0]], cost: 14 });
   W.portals.push({ a: { L: 1, x: 13.75, z: 15.25 }, b: { L: 2, x: 19.75, z: 15.25 }, via: [[18.9, 15.0]], cost: 14 });
-  W.portals.push({ a: { L: 2, x: 23.75, z: 12.4 }, b: { L: 3, x: 23.75, z: 14.4 }, via: [], cost: 8 });
+  // ático: escalera de buhardilla empinada y abierta (se sube y se baja andando; Mishi también)
+  const ra = W.ramp(2, AH[0], AH[1], AH[2], AH[3], 'z', U, A, true, { open: true });
+  W.rampUnder(ra, U, A);
+  W.col(AH[0] - .09, U, AH[1], AH[0], A + 1, AH[3]); W.col(AH[2], U, AH[1], AH[2] + .09, A + 1, AH[3]); // laterales / barandilla del hueco
+  W.col(AH[0] - .09, A, AH[1] - .09, AH[2] + .09, A + 1, AH[1]);
+  D.rail(AH[0] - .045, AH[1] - .045, A, AH[0] - .045, AH[3], A, .9); D.rail(AH[2] + .045, AH[1] - .045, A, AH[2] + .045, AH[3], A, .9); D.rail(AH[0] - .045, AH[1] - .045, A, AH[2] + .045, AH[1] - .045, A, .9);
+  // marco del hueco: brocal de madera en el suelo del ático y moldura en el techo de la sala de costura
+  for (const [x1, z1, x2, z2] of [[AH[0], AH[1], AH[0] + .025, AH[3]], [AH[2] - .025, AH[1], AH[2], AH[3]], [AH[0], AH[1], AH[2], AH[1] + .025], [AH[0], AH[3] - .025, AH[2], AH[3]]]) W.addBox(x1, A - .3, z1, x2, A, z2, M.darker, { col: false, cast: false });
+  for (const [x1, z1, x2, z2] of [[AH[0] - .08, AH[1] - .08, AH[0], AH[3] + .08], [AH[2], AH[1] - .08, AH[2] + .08, AH[3] + .08], [AH[0], AH[1] - .08, AH[2], AH[1]], [AH[0], AH[3], AH[2], AH[3] + .08]]) W.addBox(x1, A - .34, z1, x2, A - .3, z2, mat.trim, { col: false, cast: false });
+  W.addBox(AH[0], A, AH[3], AH[2], A + .025, AH[3] + .1, mat.trim, { col: false, cast: false }); // umbral de llegada
+  W.portals.push({ a: { L: 2, x: 23.75, z: 10.7 }, b: { L: 3, x: 23.75, z: 15.2 }, via: [[23.75, 11.0], [23.75, 14.85]], cost: 8 });
 
   /* ===== LUCES (el orden importa: game.powerOn deja apagadas la 19 y la 20) ===== */
   [[12, 2.7, 4, 'crystal'], [4, 2.7, 4, 'chand'], [21, 2.7, 4, 'chand'], [6, 2.7, 9, 'pendant'], [20, 2.7, 9, 'pendant'], [4.5, 2.7, 12.6, 'pendant'], [11, 2.7, 13, 'bulb'], [17, 2.7, 12.5, 'pendant'], [23.5, 2.7, 13, 'pendant'],
-   [6, B + 2.7, 12.5, 'bulb'], [11, B + 2.7, 13, 'bulb'], [4, U + 2.7, 4, 'chand'], [12, U + 2.7, 4, 'pendant'], [21, U + 2.7, 4, 'chand'], [13, U + 2.7, 9, 'pendant'], [3, U + 2.7, 13, 'bulb'], [9.5, U + 2.7, 12.6, 'chand'], [17, U + 2.7, 12, 'pendant'], [23, U + 2.7, 11.8, 'pendant'], [23.5, A + 2.6, 12.2, 'bulb']]
+   [6, B + 2.7, 12.5, 'bulb'], [11, B + 2.7, 13, 'bulb'], [4, U + 2.7, 4, 'chand'], [12, U + 2.7, 4, 'pendant'], [21, U + 2.7, 4, 'chand'], [13, U + 2.7, 9, 'pendant'], [3, U + 2.7, 13, 'bulb'], [9.5, U + 2.7, 12.6, 'chand'], [17, U + 2.7, 12, 'pendant'], [22.3, U + 2.7, 12.6, 'pendant'], [23.5, A + 2.6, 12.2, 'bulb']]
     .forEach(([x, y, z, k]) => W.lamp(x, y, z, false, k));
 
   /* ====================== PLANTA BAJA ====================== */
@@ -105,6 +120,7 @@ export function buildHouse(W, rng) {
   D.candle(13.95, .95, .45, 1, 'stick'); D.candle(14.95, .95, .45, 1, 'stick');
   D.painting(9.7, 1.9, .12, 0, 'lady'); D.painting(15.88, 1.9, 1.9, -H, 'sea'); D.painting(8.12, 1.9, 6.2, H, 'house');
   D.rug(12, 0, 4.4, 3.4, 2.4);
+  RO('GothicCommode_01', 15.6, 0, 2.2, -H, 1, { col: true }); D.candle(15.6, 1.212, 1.75, 1, 'stick'); R('antique_ceramic_vase_01', 15.62, 1.212, 2.6, 0, .55);
   W.decal(15.88, 1.45, 6.2, -H, 1.8, 1.3, 'blood', 'NO LA\nENOJES', 45);
   // ---- SALA ----
   D.fireplace(.12, 0, 5.5, H); C(.37, 0, 5.5, .5, 1.3, 1.95);
@@ -120,6 +136,7 @@ export function buildHouse(W, rng) {
   D.bookcase(4.2, 0, .12, 2.0, 2.25, .38, 0); C(4.2, 0, .31, 2.0, 2.25, .38);
   R('side_table_tall_01', 2.65, 0, .35, 0, 1, { col: true }); R('antique_ceramic_vase_01', 2.65, .76, .35, 0, .8);
   D.painting(6.2, 1.85, 7.88, PI, 'cat');
+  RO('drawer_cabinet', 7.65, 0, 2.5, -H, 1, { col: true }); R('wooden_candlestick', 7.62, 1.88, 2.15, 0, .8);
   D.rug(2.3, 0, 5.4, 3.4, 2.4, H);
   W.hide('h_sala', 7.6, 1.0, 1, '-x', 1.0, 0.6);
   W.decal(7.88, 1.5, 6.3, -H, 1.6, 1.2, 'blood', 'ELLA TIENE\nHAMBRE', 70);
@@ -129,7 +146,8 @@ export function buildHouse(W, rng) {
   R('WoodenChair_01', 22.95, 0, 4, -H); C(22.95, 0, 4, .66, 1.2, .69); R('dining_chair_02', 19.1, 0, 4, H); C(19.1, 0, 4, .55, .9, .45);
   R('wine_bottles_01', 21.2, .78, 4.02, 0, .8); R('brass_pot_01', 22.05, .78, 4, 0, .7);
   D.candle(20.4, .78, 4, 1.1, 'stick'); D.candle(21.6, .78, 3.95, 1.1, 'stick');
-  R('vintage_cabinet_01', 25.55, 0, 3.6, -H, 1, { col: true });
+  RO('vintage_cabinet_01', 25.55, 0, 3.6, -H, 1, { col: true });
+  RO('GothicCabinet_01', 16.66, 0, 1.6, H, 1, { col: true });
   R('side_table_tall_01', 25.6, 0, 7.55, 0, 1, { col: true }); D.candle(25.6, .76, 7.55, 1.2, 'stick');
   D.painting(21, 2.1, .12, 0, 'portrait'); add('foto_comedor', 21, 2.2, 0.35, 'Examinar el retrato de familia', 2.6);
   D.painting(16.12, 1.9, 6.3, H, 'flowers');
@@ -141,14 +159,12 @@ export function buildHouse(W, rng) {
   // ---- COCINA ----
   D.counter(1.95, 0, 10.12, 3.65, 0, { sink: -.6 }); C(1.95, 0, 10.43, 3.65, .92, .62);
   D.plateRack(1.6, 1.35, 10.12, 1.4, 0);
-  R('electric_stove', 5.55, 0, 10.45, 0, 1, { col: true }); R('pot_enamel_01', 5.5, .86, 10.42);
+  RO('electric_stove', 5.55, 0, 10.45, 0, 1, { col: true }); R('pot_enamel_01', 5.5, .86, 10.42);
   D.counter(7.35, 0, 10.12, 3.0, 0); C(7.35, 0, 10.43, 3.0, .92, .62);
-  R('vintage_electric_kettle', 6.35, .92, 10.42); R('CheeseBox_01', 7.6, .92, 10.45); D.jar(W.group, 8.25, .92, 10.4, 0xc87a30); D.jar(W.group, 8.5, .92, 10.38, 0x6a1018, .9);
+  R('vintage_electric_kettle', 6.35, .92, 10.42); RO('CheeseBox_01', 7.6, .92, 10.45); RO('medical_box', 3.2, .92, 10.42); D.jar(W.group, 8.25, .92, 10.4, 0xc87a30); D.jar(W.group, 8.5, .92, 10.38, 0x6a1018, .9);
   D.fridge(8.88, 0, 12.0, -H); C(8.55, 0, 12, .66, 1.78, .76); add('nevera', 8.1, 1.2, 12, 'Abrir la nevera');
-  const kcab = R('painted_wooden_cabinet', .43, 0, 12.8, H, 1, { col: true });
-  const kdrawer = node(kcab, /drawer_01$/); if (kdrawer) { kdrawer.userData.dynamic = true; kdrawer.position.z = .235; }
+  RO('painted_wooden_cabinet', .43, 0, 12.8, H, 1, { col: true }, { story: [[/drawer_01$/, 'cajon_cocina']] });
   R('metal_jug', .4, 1.18, 13.25, 0, .8); R('brass_pot_01', .45, 1.18, 12.4, 0, .75);
-  add('cajon_cocina', 0.9, 1.0, 12.8, 'Abrir los cajones');
   if (!R('wooden_table_02', 5.0, 0, 12.4, 0, 1, { col: true })) { D.table(5.0, 0, 12.4, 1.4, .78, .85, 0, { mat: M.oak }); C(5, 0, 12.4, 1.4, .78, .85); }
   R('painted_wooden_chair_02', 3.95, 0, 12.4, H); R('painted_wooden_chair_02', 6.05, 0, 12.4, -H); C(3.95, 0, 12.4, .6, .9, .6); C(6.05, 0, 12.4, .6, .9, .6);
   R('carved_wooden_plate', 4.75, .8, 12.4); R('vintage_oil_lamp', 5.3, .8, 12.3, 0, .5);
@@ -180,6 +196,7 @@ export function buildHouse(W, rng) {
   add('caja_fuerte', 25.1, 0.8, 14.5, 'Abrir la caja fuerte (código de 4 dígitos)');
   D.bookcase(25.88, 0, 11.2, 1.6, 2.25, .38, -H); C(25.69, 0, 11.2, .38, 2.25, 1.6);
   R('ArmChair_01', 21.95, 0, 11.0, .785); C(21.95, 0, 11.0, .8, .9, .8);
+  RO('GothicCommode_01', 24.6, 0, 10.39, 0, 1, { col: true }); R('vintage_oil_lamp', 24.2, 1.212, 10.35, 0, .5);
   D.rug(23.6, 0, 13.0, 2.6, 1.8);
   W.hide('h_est', 21.7, 15.5, 1, '+x', 0.9, 0.6);
   W.item('linterna_uv', 0, -50, 0);
@@ -190,7 +207,7 @@ export function buildHouse(W, rng) {
   D.papers(W.group, 2.2, B + .76, 10.5, 2, 2); D.candle(2.7, B + .76, 10.4, 1, 'stick');
   add('diario_sotano', 2.3, B + 0.9, 10.55, 'Leer el diario');
   R('steel_frame_shelves_02', .45, B, 10.4, 0, 1, { col: true });
-  R('wine_barrel_01', .52, B, 11.65, 0, 1, { col: true }); R('wine_barrel_01', .52, B, 12.5, .5, 1, { col: true });
+  RO('wine_barrel_01', .52, B, 11.65, H, 1, { col: true }); RO('wine_barrel_01', .52, B, 12.5, H + .5, 1, { col: true });
   // pila de cajas (al moverlas cae la de arriba)
   R('cardboard_box_01', .45, B, 14.55, .2); R('wooden_crate_01', 1.25, B, 15.6, 0); R('cardboard_box_01', 1.3, B, 14.5, -.4, 1.1);
   const topBox = R('cardboard_box_01', .5, B + .34, 14.6, -.3, 1, { dynamic: true }); R('wooden_crate_01', 1.25, B + .35, 15.6, .15, .95);
@@ -201,17 +218,18 @@ export function buildHouse(W, rng) {
   const boiler = D.boiler(11.5, B, 15.88, PI); C(11.5, B, 15.43, 1.05, 1.2, .95);
   add('caldera', 11.5, B + 0.6, 14.75, 'Abrir la caldera');
   const fuse = D.fuseBoard(12.88, B + 1.0, 12.6, -H); add('fusibles', 12.45, B + 1.3, 12.6, 'Panel de fusibles', 1.8);
-  R('wooden_crate_01', 10.0, B, 10.6, 0, 1, { col: true }); R('metal_tool_chest', 12.4, B, 10.47, 0, 1, { col: true });
-  R('wooden_crate_01', 8.3, B, 10.45, .1, 1, { col: true }); R('wooden_crate_01', 8.3, B + .35, 10.45, -.2, .9);
+  R('wooden_crate_01', 10.0, B, 10.6, 0, 1, { col: true }); RO('metal_tool_chest', 12.4, B, 10.47, 0, 1, { col: true });
+  R('wooden_crate_01', 8.3, B, 10.45, .1, 1, { col: true }); RO('wooden_crate_01', 8.3, B + .35, 10.45, -.2, .9);
   D.pipes(.2, 8.8, B + 3.05, 10.35, .05); D.pipes(9.2, 12.8, B + 3.0, 15.75, .06);
   W.decal(12.88, B + 1.6, 11, -Math.PI / 2, 1.4, 1, 'blood', 'LA LUZ\nLA CALMA', 60);
 
   /* ====================== PLANTA ALTA ====================== */
   // ---- DORMITORIO ----
   R('old_bed_frame', 1.12, U, 7.0, H, 1, { col: true, colH: .6 }); D.bedding(1.12, U + .42, 7.0, .86, 1.9, H);
-  R('ClassicNightstand_01', .33, U, 6.0, H, 1, { col: true }); D.papers(W.group, .33, U + .7, 6.05, 1, 2); D.candle(.3, U + .7, 5.82, .9, 'stick');
+  RO('painted_wooden_nightstand', .36, U, 6.0, H, 1, { col: true }); D.papers(W.group, .33, U + .616, 6.05, 1, 2); D.candle(.3, U + .616, 5.82, .9, 'stick');
+  RO('GothicCommode_01', .39, U, 3.0, H, 1, { col: true }); R('brass_candleholders', .4, U + 1.212, 3.3, H, .8);
   add('nota_dorm', 0.55, U + 0.8, 6.0, 'Leer la hoja del diario');
-  R('painted_wooden_cabinet', 4.6, U, .43, 0, 1, { col: true }); R('ornate_mirror_01', 4.6, U + 1.3, .13, 0, 1.3);
+  RO('painted_wooden_cabinet', 4.6, U, .43, 0, 1, { col: true }); R('ornate_mirror_01', 4.6, U + 1.3, .13, 0, 1.3);
   R('alarm_clock_01', 4.2, U + 1.18, .45, .3); R('antique_ceramic_vase_01', 5.0, U + 1.18, .42, 0, .6);
   R('Rockingchair_01', 6.6, U, 6.3, -2.3); C(6.6, U, 6.3, .7, .9, .7);
   D.painting(.12, U + 1.95, 3.0, H, 'flowers');
@@ -221,8 +239,8 @@ export function buildHouse(W, rng) {
   R('old_bed_frame', 8.97, U, 6.7, H, .85, { col: true, colH: .5 }); D.bedding(8.97, U + .36, 6.7, .72, 1.6, H, { color: 0x4a5a7a });
   D.doll(W.group, 8.55, U + .53, 6.55, H, 1); D.doll(W.group, 8.6, U + .53, 6.9, H + .3, .85);
   const horse = D.rockingHorse(13.6, U, 5.6, -.7); C(13.6, U, 5.6, 1.0, .9, .5);
-  R('treasure_chest', 14.4, U, .38, 0, 1, { col: true }); R('horse_statue_01', 14.1, U + .62, .4, .3);
-  add('nota_nur', 14.4, U + 0.75, 0.9, 'Registrar el baúl de juguetes');
+  RO('treasure_chest', 14.4, U, .38, 0, 1, { col: true }, { story: [[/_lid$/, 'nota_nur', 'nur_chest']] }); R('horse_statue_01', 13.55, U, .4, .3);
+  RO('painted_wooden_nightstand', 8.36, U, 5.4, H, 1, { col: true }); R('vintage_oil_lamp', 8.38, U + .616, 5.3, 0, .45);
   D.roundTable(11.8, U, 4.4, .38, .45, { mat: W.cm(0xe6dccb, { rough: .5 }) }); C(11.8, U, 4.4, .8, .5, .8);
   D.teaSet(W.group, 11.8, U + .45, 4.4);
   D.doll(W.group, 11.2, U, 4.4, H, .9); D.doll(W.group, 12.4, U, 4.4, -H, .9); D.doll(W.group, 11.8, U, 5.0, PI, .9);
@@ -245,6 +263,7 @@ export function buildHouse(W, rng) {
   R('side_table_tall_01', 17.0, U, 6.7, 0, 1, { col: true }); D.candle(17.0, U + .76, 6.7, 1, 'stick');
   D.rug(21.5, U, 5.0, 4.2, 2.8);
   W.hide('h_lib', 25.4, 6.5, 2, '-x', 1.0, 0.6);
+  RO('drawer_cabinet', 25.65, U, 4.6, -H, 1, { col: true }); D.candle(25.62, U + 1.88, 4.3, 1, 'stick');
   W.item('reliq_luna', 0, -50, 0);
   W.decal(16.12, U + 1.4, 4, Math.PI / 2, 1.6, 1.2, 'blood', 'MIAU\nMIAU\nMIAU', 80);
   // ---- PASILLO ALTO ----
@@ -261,10 +280,9 @@ export function buildHouse(W, rng) {
   add('cepillo', 0.45, U + 1.1, 11.3, 'Tomar el cepillo', 1.7);
   // ---- DORMITORIO PRINCIPAL ----
   R('GothicBed_01', 10.2, U, 14.86, PI, 1, { col: true, colH: .7 });
-  const mesita = R('gallinera_table', 8.6, U, 15.6, PI, 1, { col: true }); D.candle(8.4, U + .49, 15.62, 1, 'stick');
-  add('mesita', 8.6, U + 0.65, 15.2, 'Abrir el cajón de la mesita');
-  R('ClassicNightstand_01', 11.65, U, 15.67, PI, 1, { col: true }); R('alarm_clock_01', 11.45, U + .7, 15.65, PI + .3); R('vintage_oil_lamp', 11.8, U + .7, 15.7, 0, .5);
-  R('vintage_wooden_drawer_01', 6.63, U, 12.6, H, 1, { col: true }); R('ornate_mirror_01', 6.13, U + 1.35, 12.6, H, 1.25); R('antique_ceramic_vase_01', 6.5, U + 1.09, 13.15, 0, .6);
+  RO('painted_wooden_nightstand', 8.6, U, 15.645, PI, 1, { col: true }, { story: [[/_drawer$/, 'mesita']] }); D.candle(8.45, U + .616, 15.7, 1, 'stick');
+  RO('painted_wooden_nightstand', 11.65, U, 15.645, PI, 1, { col: true }); R('alarm_clock_01', 11.5, U + .616, 15.7, PI + .3); R('vintage_oil_lamp', 11.8, U + .616, 15.72, 0, .5);
+  RO('vintage_wooden_drawer_01', 6.63, U, 12.6, H, 1, { col: true }); R('ornate_mirror_01', 6.13, U + 1.35, 12.6, H, 1.25); R('antique_ceramic_vase_01', 6.5, U + 1.09, 13.15, 0, .6);
   R('painted_wooden_chair_02', 7.1, U, 14.6, H + .4); C(7.1, U, 14.6, .6, .9, .6);
   D.painting(12.1, U + 2.05, 15.88, PI, 'house');
   D.rug(10.2, U, 12.6, 2.6, 1.6);
@@ -279,29 +297,21 @@ export function buildHouse(W, rng) {
   D.dressForm(21.75, U, 15.3, 2.4); C(21.75, U, 15.3, .5, 1.6, .5);
   R('spinning_wheel_01', 25.35, U, 15.2, -H + .3, 1, { col: true });
   R('cardboard_box_01', 21.55, U, 10.6, .3);
-  R('painted_wooden_cabinet_02', 21.36, U, 13.0, H, 1, { col: true });
-  D.ladder(23.75, U, 12.75, A + .6, 0, .6, .5);
-  D.hatch(23.75, U + 3.3, 13.3, 0);
-  add('escalera_atico', 23.75, U + 1.3, 13.0, 'Subir al ático (escalera de mano)', 1.7);
+  RO('painted_wooden_cabinet_02', 21.36, U, 13.0, H, 1, { col: true });
 
   /* ====================== ÁTICO ====================== */
-  // trampilla abierta en el suelo (con la escalera asomando)
-  mesh(new THREE.PlaneGeometry(.86, .86), M.inside, 23.75, A + .006, 13.3, W.group, { rx: -Math.PI / 2, cast: false });
-  for (const [px, pz, w, d] of [[0, -.47, 1.0, .08], [0, .47, 1.0, .08], [-.47, 0, .08, .86], [.47, 0, .08, .86]]) W.addBox(23.75 + px - w / 2, A, 13.3 + pz - d / 2, 23.75 + px + w / 2, A + .04, 13.3 + pz + d / 2, mat.trim, { col: false });
-  W.col(23.3, A, 12.85, 24.2, A + 1, 13.75);
   R('wooden_crate_01', 22.0, A, 12.3, H, 1, { col: true }); const mbox = D.musicBox(22.0, A + .35, 12.3, H);
   D.candle(21.95, A + .35, 12.62, 1); D.candle(21.92, A + .35, 11.98, .8);
   add('cajamusica', 22.1, A + 0.5, 12.3, 'Caja de música');
-  const chest = R('treasure_chest', 25.2, A, 15.6, PI, 1, { col: true }); const lid = node(chest, /lid$/); if (lid) lid.userData.dynamic = true;
-  add('baul', 25.2, A + 0.7, 15.1, 'Abrir el baúl');
-  W.hide('h_atic', 25.0, 11.0, 3, '-x', 1.0, 0.7, 1.4, 'cupboard');
+  RO('treasure_chest', 25.2, A, 15.6, PI, 1, { col: true }, { story: [[/_lid$/, 'baul']] });
+  W.hide('h_atic', 21.45, 13.9, 3, '+x', 1.0, 0.7, 1.4, 'cupboard');
   D.dressForm(21.7, A, 15.3, .5, { sheet: true }); C(21.7, A, 15.3, .5, 1.6, .5);
-  D.sheet(23.3, A, 15.4, .85, .95, .75, .1); C(23.3, A, 15.4, .9, 1.0, .8);
+  D.sheet(25.3, A, 11.0, .85, .95, .75, .1); C(25.3, A, 11.0, .9, 1.0, .8);
   const rock2 = R('Rockingchair_01', 25.15, A, 13.3, -H, 1, { dynamic: true }); C(25.15, A, 13.3, .8, .9, .7);
   R('cardboard_box_01', 21.5, A, 10.55, .3); R('cardboard_box_01', 21.55, A + .34, 10.5, -.2, .9); C(21.5, A, 10.55, .55, .7, .55);
-  R('Lantern_01', 22.6, A, 14.6, .4, 1.2);
+  R('Lantern_01', 22.55, A, 15.55, .4, 1.2);
   W.item('pelota', 0, -50, 0); W.item('reliq_hogar', 0, -50, 0);
-  W.decal(21.12, A + 1.5, 13, Math.PI / 2, 1.6, 1.2, 'blood', 'ESTÁ AQUÍ', 85);
+  W.decal(21.12, A + 1.6, 11.7, Math.PI / 2, 1.6, 1.2, 'blood', 'ESTÁ AQUÍ', 85);
 
   /* ====================== EXTERIOR ====================== */
   D.houseRoof(); D.canopy(12, 0, -1, 2.4); D.canopy(2, 16, 1, 1.8);
@@ -355,7 +365,7 @@ export function buildHouse(W, rng) {
   ['llave_roja', 'fusible', 'llave_jardin', 'manta', 'llave_biblioteca', 'reliq_sangre', 'reliq_hueso'].forEach(id => W.item(id, 0, -50, 0));
   // pilas: siempre sobre un mueble
   [['pila0', 6.3, 0, 9.67, 'side_table_tall_01', .76], ['pila1', 19.5, 0, 9.62, 'gallinera_table', .49], ['pila2', 10.0, B, 10.6, null, .35], ['pila3', 6.0, U, 9.67, 'side_table_tall_01', .76], ['pila4', 21.6, U, 9.62, 'gallinera_table', .49], ['pila5', 15.6, 0, 41.25, null, .465]]
-    .forEach(([id, x, y, z, base, top]) => { if (base) R(base, x, y, z, base === 'gallinera_table' ? PI : 0, 1, { col: true }); W.item(id, x, y + top, z); add(id, x, y + top + .1, z, 'Tomar pilas', 1.6); });
+    .forEach(([id, x, y, z, base, top]) => { if (base) { const gg = R(base, x, y, z, base === 'gallinera_table' ? PI : 0, 1, { col: true }); if (base === 'gallinera_table') O(gg, base, { skip: /door_b$/ }); } W.item(id, x, y + top, z); add(id, x, y + top + .1, z, 'Tomar pilas', 1.6); });
 
   /* ====================== AMBIENTACIÓN ====================== */
   // ventanas (vidrio azulado: se iluminan con los relámpagos)
@@ -369,9 +379,9 @@ export function buildHouse(W, rng) {
   [[.55, 2.85, .55, Math.PI / 4], [25.45, 2.85, .55, -Math.PI / 4], [.55, 2.85, 9.45, Math.PI * .75], [8.45, B + 2.85, 10.55, -Math.PI / 4], [.55, B + 2.85, 15.45, Math.PI * .75], [25.45, U + 2.85, .55, -Math.PI / 4], [21.55, A + 2.85, 10.55, Math.PI / 4], [25.45, A + 2.85, 15.45, -Math.PI * .75], [12.55, U + 2.85, 15.45, -Math.PI * .75], [10.55, 3.1, 38.55, Math.PI / 4], [17.45, 3.1, 44.45, -Math.PI * .75]]
     .forEach(([x, y, z, r]) => web(x, y, z, r, 1.1));
   // zarpazos y rastros que aparecen cuando Mishi se enoja
-  W.decal(7.88, 1.0, 2.4, -Math.PI / 2, 1, 1, 'scratch', '', 35); W.decal(16.12, 1.0, 2.5, Math.PI / 2, 1, 1, 'scratch', '', 50);
+  W.decal(7.88, 1.0, 5.0, -Math.PI / 2, 1, 1, 'scratch', '', 35); W.decal(16.12, 1.0, 5.3, Math.PI / 2, 1, 1, 'scratch', '', 50);
   W.decal(13, 1.1, 9.88, Math.PI, 1, 1, 'scratch', '', 65); W.decal(8.12, U + 1.1, 5.5, Math.PI / 2, 1, 1, 'scratch', '', 55); W.decal(20, U + 1.2, 9.88, Math.PI, 1.1, 1.1, 'scratch', '', 75);
-  W.floorDecal(12, 0, 6.5, .3, .9, 2.4, 'trail', 40); W.floorDecal(16.5, 0, 11.5, 0, .8, 2.2, 'trail', 60); W.floorDecal(11, U, 9, 1.57, .8, 2.6, 'trail', 70); W.floorDecal(5, B, 13, .8, .9, 2.2, 'trail', 50); W.floorDecal(23.5, A, 13.9, 0, .8, 1.4, 'trail', 85);
+  W.floorDecal(12, 0, 6.5, .3, .9, 2.4, 'trail', 40); W.floorDecal(16.5, 0, 11.5, 0, .8, 2.2, 'trail', 60); W.floorDecal(11, U, 9, 1.57, .8, 2.6, 'trail', 70); W.floorDecal(5, B, 13, .8, .9, 2.2, 'trail', 50); W.floorDecal(22.65, A, 13.4, 0, .8, 1.4, 'trail', 85);
 
   /* ====================== REACCIONES A LA PARTIDA ====================== */
   const F = (k) => (S) => !!S.F[k];
@@ -382,7 +392,6 @@ export function buildHouse(W, rng) {
     if (horse) horse.rotation.z = Math.sin(tt * 1.6) * (.05 + ang / 100 * .12);
     for (const [r, k] of [[rock1, .6], [rock2, 1]]) if (r) { r.rotation.order = 'YXZ'; r.rotation.x = Math.sin(tt * 1.3 + k * 2) * .06 * k * (.4 + ang / 100); }
   });
-  W.watch(F('cajon_cocina'), () => { if (kdrawer) W.tween(.6, k => { kdrawer.position.z = .235 + k * .22; }); });
   W.watch(F('caja_fuerte'), () => W.tween(1.4, k => { safe.door.rotation.y = -1.9 * k; }));
   W.watch(F('power'), () => {
     fuse.lamp.color.setHex(0x3aff6a); [1, 0, 0, 1].forEach((u, i) => { fuse.levers[i].rotation.x = u ? -.5 : .5; });
@@ -390,7 +399,6 @@ export function buildHouse(W, rng) {
   });
   W.watch(F('caldera'), () => W.tween(1.2, k => { boiler.door.rotation.y = -1.8 * k; }));
   W.watch(F('cajamusica'), () => { mbox.fig.visible = true; W.tween(1.5, k => { mbox.lid.rotation.x = -1.9 * k; }); W.anim.push((dt) => { mbox.fig.rotation.y += dt * 1.2; }); });
-  W.watch(F('baul'), () => { if (lid) W.tween(1.0, k => { lid.rotation.x = -1.25 * k; }); });
   W.watch(F('tumba'), () => { grave.pit.visible = true; grave.mound.visible = false; });
   W.watch(F('libros'), () => W.tween(.8, k => { puzzle.position.z = -.12 * k; }));
   W.watch(F('cajas'), () => { if (topBox) W.tween(.45, k => { topBox.position.set(.5 + .7 * k, B + .34 * (1 - k * k), 14.6 - .2 * k); topBox.rotation.z = -1.3 * k; }); });
@@ -401,7 +409,7 @@ export function buildHouse(W, rng) {
   W.watch((S) => S.done.leche, () => { bowls.milk.visible = true; });
   W.watch((S) => S.done.agua, () => { bowls.water.visible = true; });
   for (const r of relics) W.watch(F('alt_' + r.id), () => { r.m.visible = true; W.tween(1.2, k => { r.m.position.y = 1.045 + .25 * (1 - k); }); });
-  void mesita;
+  if (lootRng) W.cont.assign(lootRng);
 
   W.buildNav();
   W.finalize();

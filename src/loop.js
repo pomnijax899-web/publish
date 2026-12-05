@@ -4,7 +4,7 @@ import { clamp, lerp } from './util.js';
 
 const V3 = THREE.Vector3;
 const $ = (id) => document.getElementById(id);
-const POI = [[12, 4, 1], [4, 4, 1], [21, 4, 1], [12, 9, 1], [4.5, 12.5, 1], [11, 13, 1], [16, 12, 1], [23.5, 13, 1], [6, 13, 0], [11, 13, 0], [4, 4, 2], [12, 4, 2], [21, 4, 2], [13, 9, 2], [3, 13, 2], [9.5, 13, 2], [23.5, 13, 2], [23.5, 13, 3], [14, 25, 1], [14, 40, 1], [6, 30, 1], [24, 22, 1]];
+const POI = [[12, 4, 1], [4, 4, 1], [21, 4, 1], [12, 9, 1], [4.5, 12.5, 1], [11, 13, 1], [16, 12, 1], [23.5, 13, 1], [6, 13, 0], [11, 13, 0], [4, 4, 2], [12, 4, 2], [21, 4, 2], [13, 9, 2], [3, 13, 2], [9.5, 13, 2], [22.4, 12.6, 2], [22.6, 13.4, 3], [14, 25, 1], [14, 40, 1], [6, 30, 1], [24, 22, 1]];
 const MON_LINES = ['Sé que estás ahí…', 'Huelo tu miedo…', 'Sal… sal… sal…', 'Mi leche… dame mi leche…', 'Yo era buena… ustedes me cambiaron…', 'No corras… me gusta cuando corren…', 'Te voy a abrazar… con todos mis dientes…'];
 const CAT_LINES = ['Ya no quiero ser buena…', 'Algo me duele… dentro…', 'Los veo… aunque apaguen la luz…', 'Cuídenme… o yo los cuidaré a ustedes…', 'La casa… me habla…'];
 
@@ -90,8 +90,10 @@ export function installLoop(Game) {
       if (p.stam <= 0 && !p.tired) { p.tired = true; this.audio.scream('jadeo', null, p.voice, .8); this.noise(p.pos.x, p.pos.z, this.level(), .35); this.say('Estás agotado…', 'sys', 1600); }
       // gravedad / suelo
       const g = W.groundAt(p.pos.x, p.pos.z, p.pos.y);
-      if (g > -1e8 && p.pos.y <= g + 0.06) { p.pos.y = lerp(p.pos.y, g, Math.min(1, dt * 22)); if (Math.abs(p.pos.y - g) < .01) p.pos.y = g; p.vy = 0; }
-      else { p.vy -= 18 * dt; p.pos.y += p.vy * dt; if (g > -1e8 && p.pos.y < g) { p.pos.y = g; if (p.vy < -7) this.noise(p.pos.x, p.pos.z, this.level(), .7); p.vy = 0; } }
+      // al bajar una escalera se sigue pegado a los peldaños (sin saltitos ni "flotar", también con pocos fps)
+      const stick = p.grounded && p.vy <= 0 && g > -1e8 && p.pos.y > g && p.pos.y - g < .4 + moved * 1.2;
+      if (g > -1e8 && (p.pos.y <= g + 0.06 || stick)) { p.pos.y = stick && p.pos.y > g + .06 ? g : lerp(p.pos.y, g, Math.min(1, dt * 22)); if (Math.abs(p.pos.y - g) < .01) p.pos.y = g; p.vy = 0; p.grounded = true; }
+      else { p.grounded = false; p.vy -= 18 * dt; p.pos.y += p.vy * dt; if (g > -1e8 && p.pos.y < g) { p.pos.y = g; if (p.vy < -7) this.noise(p.pos.x, p.pos.z, this.level(), .7); p.vy = 0; p.grounded = true; } }
       if (p.pos.y < -15) { p.pos.set(12, 0, 4); }
     }
     if (!sprint) p.stam = Math.min(100, p.stam + dt * (p.tired ? 9 : 14) * (p.crouch > .5 || p.hidden ? 1.4 : 1));
@@ -299,7 +301,7 @@ export function installLoop(Game) {
     const n = K.path[0], dx = n.x - K.pos.x, dz = n.z - K.pos.z, d = Math.hypot(dx, dz) || 1;
     K.pos.x += dx / d * speed * dt; K.pos.z += dz / d * speed * dt; K.speed = speed;
     const ty = Math.atan2(dx, dz); let dy = ty - K.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); K.yaw += dy * Math.min(1, dt * (this.monster ? 7 : 9));
-    const g = this.W.groundAt(K.pos.x, K.pos.z, K.pos.y + .2); if (g > -1e8) K.pos.y = lerp(K.pos.y, g, Math.min(1, dt * 14));
+    const g = this.W.groundAt(K.pos.x, K.pos.z, K.pos.y + .2); if (g > -1e8) K.pos.y = g < K.pos.y ? Math.max(g, K.pos.y - dt * 9) : lerp(K.pos.y, g, Math.min(1, dt * 16));
     return true;
   };
   P.openDoorsNear = function (K) {
@@ -309,7 +311,8 @@ export function installLoop(Game) {
     }
   };
   P.moveTo = function (K, tx, tz, tL, speed, dt, every = .5) {
-    K.pathT -= dt; if (K.pathT <= 0 || (!K.path.length && K.pathT < .3)) { K.pathT = every; this.setPath(K, tx, tz, tL); }
+    // en mitad de una escalera (tramo 'via' de un portal) no se recalcula la ruta: si no, da media vuelta en los peldaños
+    K.pathT -= dt; if (!K.path[0]?.v && (K.pathT <= 0 || (!K.path.length && K.pathT < .3))) { K.pathT = every; this.setPath(K, tx, tz, tL); }
     this.follow(K, speed, dt); this.openDoorsNear(K);
   };
 
@@ -359,7 +362,7 @@ export function installLoop(Game) {
       K.stareT = (K.stareT || 0) - dt;
       if (nd < 3.5) { const ax = K.pos.x - near.pos.x, az = K.pos.z - near.pos.z, l = Math.hypot(ax, az) || 1; this.moveTo(K, K.pos.x + ax / l * 5, K.pos.z + az / l * 5, this.W.levelOfY(K.pos.y + .5), 1.8, dt, .8); }
       else if (K.stareT <= 0 && nd > 9) { K.stareT = 10 + Math.random() * 8; const poi = POI[Math.floor(Math.random() * POI.length)]; K.tgt = poi; }
-      if (K.tgt && K.path.length + (K.tgt ? 1 : 0)) { this.moveTo(K, K.tgt[0], K.tgt[1], K.tgt[2], 1.6, dt, .8); if (Math.hypot(K.pos.x - K.tgt[0], K.pos.z - K.tgt[1]) < 1) K.tgt = null; }
+      if (K.tgt && K.path.length + (K.tgt ? 1 : 0)) { this.moveTo(K, K.tgt[0], K.tgt[1], K.tgt[2], 1.6, dt, .8); if (Math.hypot(K.pos.x - K.tgt[0], K.pos.z - K.tgt[1]) < 1 && this.W.levelOfY(K.pos.y + .5) === K.tgt[2]) K.tgt = null; }
       else { K.speed = 0; const ty = Math.atan2(near.pos.x - K.pos.x, near.pos.z - K.pos.z); K.yaw += Math.atan2(Math.sin(ty - K.yaw), Math.cos(ty - K.yaw)) * Math.min(1, dt * 4); }
     } else { // malvada: persigue lento y araña
       K.scratchCd -= dt;
@@ -394,14 +397,14 @@ export function installLoop(Game) {
       if (seen && sd < 1.3 && K.atkCd <= 0) { K.atkCd = 2.5; this.bsfx('lunge', K.pos); if (seen.local) this.hurt(2, 'mon'); else this.net && this.net.send({ t: 'hit', idx: seen.idx, dmg: 2, src: 'mon' }); K.state = 'search'; K.searchT = 8; K.path = []; }
     } else if (K.state === 'investigate') {
       K.invT = (K.invT || 0) + dt; const tg = K.target; this.moveTo(K, tg.x, tg.z, tg.L, D.chase * .72, dt, .5);
-      if (Math.hypot(K.pos.x - tg.x, K.pos.z - tg.z) < 1.5 || K.invT > 18) { K.state = 'search'; K.searchT = 12; K.lastSeen = tg; K.path = []; K.hideQ = null; }
+      if ((Math.hypot(K.pos.x - tg.x, K.pos.z - tg.z) < 1.5 && Lk === tg.L) || K.invT > 22) { K.state = 'search'; K.searchT = 12; K.lastSeen = tg; K.path = []; K.hideQ = null; }
     } else if (K.state === 'search') {
       K.searchT -= dt;
       if (!K.hideQ) { const ls = K.lastSeen || { x: K.pos.x, z: K.pos.z }; K.hideQ = W.hides.filter(h => h.lvl === Lk && Math.hypot(h.x - ls.x, h.z - ls.z) < 9 && !(K.checked || []).includes(h.id)).sort((a, b) => Math.hypot(a.x - K.pos.x, a.z - K.pos.z) - Math.hypot(b.x - K.pos.x, b.z - K.pos.z)); K.checked = K.checked || []; }
       const h = K.hideQ[0];
       if (h) { this.moveTo(K, h.pos.x, h.pos.z, h.lvl + 0, D.chase * .6, dt, .5);
-        if (Math.hypot(K.pos.x - h.pos.x, K.pos.z - h.pos.z) < 1.6) {
-          K.inspT = (K.inspT || 0) + dt; K.speed = 0; if (K.inspT === dt) { this.bsfx('scrape', h.pos); this.bsfx('growl', K.pos); }
+        if (Math.hypot(K.pos.x - h.pos.x, K.pos.z - h.pos.z) < 1.6 && Lk === h.lvl) {
+          K.inspT = (K.inspT || 0) + dt; K.speed = 0; if (K.inspT === dt) { this.bsfx('scrape', h.pos); this.bsfx('growl', K.pos); this.emit({ e: 'hdoor', id: h.id, m: 'insp' }); }
           if (K.inspT > 2.2) { K.inspT = 0; K.hideQ.shift(); K.checked.push(h.id); h.hp++;
             for (const idx of h.occ.slice()) { const p = players.find(q => q.idx === idx); if (!p) continue; const pFind = h.hp >= 3 && D.hideBreak ? 1 : p.hb ? (D.hideBreak ? .35 : .12) : (D.hideBreak ? .9 : .6);
               if (Math.random() < pFind) { this.bsfx('lunge', K.pos); if (p.local) { this.leaveHide(); this.hurt(2, 'mon'); } else this.net && this.net.send({ t: 'hit', idx, dmg: 2, src: 'mon' }); } }
@@ -410,7 +413,7 @@ export function installLoop(Game) {
       } else { K.speed = 0; if (K.searchT <= 0) { K.state = 'roam'; K.path = []; K.checked = []; } }
       if (K.searchT <= -8) { K.state = 'roam'; K.path = []; }
     } else { // roam
-      if (!K.path.length || K.pathT < 0) { const a = alive[Math.floor(Math.random() * alive.length)]; let poi; if (a && Math.random() < .5) { const L = W.levelOfY(a.pos.y + .5); const c = POI.filter(p => p[2] === L).sort((q, w) => Math.hypot(q[0] - a.pos.x, q[1] - a.pos.z) - Math.hypot(w[0] - a.pos.x, w[1] - a.pos.z)); poi = c[Math.floor(Math.random() * Math.min(3, c.length))] || POI[0]; } else poi = POI[Math.floor(Math.random() * POI.length)]; K.pathT = 1.5; this.setPath(K, poi[0], poi[1], poi[2]); if (!K.path.length) K.pathT = .5; }
+      if ((!K.path.length || K.pathT < 0) && !K.path[0]?.v) { const a = alive[Math.floor(Math.random() * alive.length)]; let poi; if (a && Math.random() < .5) { const L = W.levelOfY(a.pos.y + .5); const c = POI.filter(p => p[2] === L).sort((q, w) => Math.hypot(q[0] - a.pos.x, q[1] - a.pos.z) - Math.hypot(w[0] - a.pos.x, w[1] - a.pos.z)); poi = c[Math.floor(Math.random() * Math.min(3, c.length))] || POI[0]; } else poi = POI[Math.floor(Math.random() * POI.length)]; K.pathT = 1.5; this.setPath(K, poi[0], poi[1], poi[2]); if (!K.path.length) K.pathT = .5; }
       K.pathT -= dt; this.follow(K, D.chase * .5, dt); this.openDoorsNear(K);
       if (K.huntT > 1 && K.voiceCd <= 0 && alive.some(p => Math.hypot(p.pos.x - K.pos.x, p.pos.z - K.pos.z) < 22)) { K.voiceCd = 24 + Math.random() * 16; const i = Math.floor(Math.random() * MON_LINES.length); this.catSay(MON_LINES[i], 1, 'caza_' + i); }
     }

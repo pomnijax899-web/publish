@@ -91,6 +91,27 @@ export class AudioEngine {
   whisper(pos, vol = .25) { if (!this.ctx) return; if (this.play('sfx/susurros', pos, { vol: vol * 3, wet: .8, offset: Math.random() * 11, dur: 3.2 })) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .6), n = this.noise(), f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2400 + Math.random() * 1500; f.Q.value = 5; n.connect(f); f.connect(g); const lfo = C.createOscillator(); lfo.frequency.value = 5 + Math.random() * 4; const lg = C.createGain(); lg.gain.value = vol * .6; lfo.connect(lg); lg.connect(g.gain); lfo.start(t); this.env(g, t, .3, 1.8, vol); n.start(t, Math.random(), 2.3); lfo.stop(t + 2.4); }
   scrape(pos, vol = .25) { if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .3), n = this.noise(), f = C.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800; n.connect(f); f.connect(g); this.env(g, t, .03, .5, vol); n.start(t, 0, .6); }
   glass(pos) { if (!this.ctx) return; for (let i = 0; i < 6; i++) setTimeout(() => this.note(1800 + Math.random() * 2500, .07), i * 35); }
+  /** madera que se desliza (cajón): ruido filtrado con un leve traqueteo */
+  slide(pos, vol = .2, dur = .35, up = true) {
+    if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .25), n = this.noise(), f = C.createBiquadFilter();
+    f.type = 'bandpass'; f.Q.value = 1.6; f.frequency.setValueAtTime(up ? 380 : 620, t); f.frequency.linearRampToValueAtTime(up ? 720 : 360, t + dur); n.connect(f);
+    const am = C.createGain(), lfo = C.createOscillator(), lg = C.createGain(); lfo.frequency.value = 26 + Math.random() * 10; lg.gain.value = .45; lfo.connect(lg); lg.connect(am.gain); am.gain.value = .55;
+    f.connect(am); am.connect(g); this.env(g, t, .03, dur, vol); n.start(t, Math.random(), dur + .1); lfo.start(t); lfo.stop(t + dur + .1);
+  }
+  /** muebles: kind = hinge | drawer | lid; what = open | close | shut (golpe al cerrar del todo) */
+  furn(kind, what, pos) {
+    if (!this.ctx) return; const r = .92 + Math.random() * .16;
+    if (what === 'shut') { this.thud(pos, kind === 'lid' ? .32 : kind === 'drawer' ? .16 : .2); return; }
+    if (kind === 'drawer') { if (this.play(what === 'open' ? 'sfx/cajon_abre' : 'sfx/cajon_cierra', pos, { vol: .8, rate: r, wet: .2 })) return; this.slide(pos, .22, what === 'open' ? .38 : .26, what === 'open'); return; }
+    if (kind === 'lid') { if (what === 'open' && this.play('sfx/tapa', pos, { vol: .85, rate: r, wet: .3 })) return; this.creak(pos, .2, what === 'open' ? .75 : .4); return; }
+    if (what === 'open' && this.play('sfx/bisagra', pos, { vol: .7, rate: r, wet: .3 })) return; this.creak(pos, what === 'open' ? .16 : .11, what === 'open' ? .5 : .3);
+  }
+  /** chillido de rata */
+  squeak(pos) {
+    if (!this.ctx) return; if (this.play('sfx/rata', pos, { vol: .9, wet: .3 })) return;
+    const C = this.ctx, t = C.currentTime, g = this.out(pos, .3);
+    for (let i = 0; i < 4; i++) { const o = C.createOscillator(), e = C.createGain(), t0 = t + i * .11 + Math.random() * .04; o.type = 'triangle'; o.frequency.setValueAtTime(2600 + Math.random() * 900, t0); o.frequency.exponentialRampToValueAtTime(3800 + Math.random() * 600, t0 + .05); o.frequency.exponentialRampToValueAtTime(2200, t0 + .09); o.connect(e); e.connect(g); this.env(e, t0, .006, .09, .22); o.start(t0); o.stop(t0 + .12); }
+  }
   /* ----- GRABACIONES (ElevenLabs) ----- */
   /** Carga en segundo plano todos los clips del manifiesto (voz/*, sfx/*). */
   loadAll() {

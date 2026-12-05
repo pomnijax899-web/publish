@@ -10,13 +10,17 @@ export const MODELS = [
   'ArmChair_01', 'sofa_03', 'ClassicConsole_01', 'gothic_coffee_table', 'gallinera_table', 'vintage_wooden_drawer_01', 'vintage_cabinet_01',
   'side_table_tall_01', 'painted_wooden_bench', 'vintage_grandfather_clock_01', 'dining_chair_02', 'wooden_table_02', 'painted_wooden_chair_02',
   'painted_wooden_cabinet', 'painted_wooden_cabinet_02', 'wooden_bookshelf_worn', 'electric_stove', 'WoodenTable_01', 'GothicBed_01', 'old_bed_frame',
-  'ClassicNightstand_01', 'Rockingchair_01', 'WoodenChair_01', 'treasure_chest', 'spinning_wheel_01',
+  'painted_wooden_nightstand', 'Rockingchair_01', 'WoodenChair_01', 'treasure_chest', 'spinning_wheel_01',
   'Chandelier_01', 'Chandelier_03', 'vintage_oil_lamp', 'wooden_candlestick', 'brass_candleholders', 'ornate_mirror_01', 'mantel_clock_01',
   'fancy_picture_frame_01', 'hanging_picture_frame_02', 'antique_ceramic_vase_01', 'Lantern_01', 'alarm_clock_01', 'concrete_cat_statue',
   'horse_statue_01', 'rubber_duck_toy', 'book_encyclopedia_set_01', 'magnifying_glass_01',
   'pot_enamel_01', 'vintage_electric_kettle', 'metal_jug', 'wine_bottles_01', 'carved_wooden_plate', 'CheeseBox_01', 'brass_pot_01',
   'wooden_crate_01', 'cardboard_box_01', 'wine_barrel_01', 'Barrel_02', 'power_box_01', 'metal_tool_chest', 'wooden_bucket_01', 'rusted_spade_01',
   'steel_frame_shelves_02',
+  // v4: muebles que se abren y objetos sueltos con física
+  'GothicCabinet_01', 'GothicCommode_01', 'drawer_cabinet', 'medical_box',
+  'ceramic_vase_01', 'ceramic_vase_02', 'ceramic_vase_03', 'ceramic_vase_04', 'brass_vase_03', 'jug_01', 'planter_pot_clay', 'painted_wooden_stool', 'ceramic_pot',
+  'can_rusted', 'russian_food_cans_01', 'wooden_bowl_02',
 ];
 /** textura → tamaño real en metros de una repetición */
 export const SURFACES = {

@@ -11,6 +11,7 @@ const IC = {
   crouch: '<path d="M6 6l6 6 6-6M6 12l6 6 6-6"/>',
   light: '<path d="M7 3h10l-2 6H9zM9 9h6v12H9zM12 13v3"/>',
   throw: '<circle cx="8" cy="16" r="4"/><path d="M12 12l7-7M14 5h5v5"/>',
+  band: '<rect x="2.5" y="8" width="19" height="8" rx="4" transform="rotate(-35 12 12)"/><rect x="8.5" y="9.2" width="7" height="5.6" rx="1" transform="rotate(-35 12 12)"/><circle cx="11" cy="11.4" r=".5"/><circle cx="13" cy="12.6" r=".5"/>',
   book: '<path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM8 4v13a3 3 0 0 0-3 3"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   breath: '<path d="M3 9h11a3 3 0 1 0-3-3M3 15h15a3 3 0 1 1-3 3M3 12h8"/>',
@@ -46,6 +47,7 @@ export class Mobile {
       <button class="tb" id="tLight">${svg('light')}</button>
       <button class="tb uv hidden" id="tUV">UV</button>
       <button class="tb" id="tThrow">${svg('throw')}<em></em></button>
+      <button class="tb band hidden" id="tBand">${svg('band')}<em></em></button>
       <button class="tb" id="tRun">${svg('run')}</button>
       <button class="tb hidden" id="tBreath">${svg('breath')}<small>Contener</small></button>
       <div id="tTop"><button class="tb sm" id="tBook">${svg('book')}</button><button class="tb sm" id="tPause">${svg('pause')}</button></div>`;
@@ -63,6 +65,7 @@ export class Mobile {
     this.bLight = btn('tLight', () => { if (!g.P || g.P.down) return; g.P.flashOn = !(g.P.flashOn && !g.P.uv); g.P.uv = false; g.audio.click(); });
     this.bUV = btn('tUV', () => { if (!g.P) return; g.P.uv = !g.P.uv; g.P.flashOn = true; g.audio.click(); });
     this.bThrow = btn('tThrow', () => g.throwObj()); this.bThrowN = this.bThrow.querySelector('em');
+    this.bBand = btn('tBand', () => g.useBandage()); this.bBandN = this.bBand.querySelector('em');
     this.bRun = btn('tRun', () => { this.run = !this.run; if (this.run) { this.crouch = false; g.keys.KeyC = false; } });
     this.bBreath = btn('tBreath', () => { g.keys.Space = true; }, () => { g.keys.Space = false; });
     btn('tBook', () => g.toggleJournal());
@@ -135,6 +138,7 @@ export class Mobile {
     set('cr', this.crouch, (v) => this.bCrouch.classList.toggle('on', v));
     set('run', g.touch.run, (v) => this.bRun.classList.toggle('on', v));
     set('tired', !!P.tired, (v) => this.bRun.classList.toggle('tired', v));
+    set('band', P.hp < 2 && g.S.vendas > 0 && !P.hidden && !P.down ? g.S.vendas : 0, (v) => { this.bBand.classList.toggle('hidden', !v); this.bBandN.textContent = v; });
     set('thr', g.S.throwables, (v) => { this.bThrowN.textContent = v; this.bThrow.classList.toggle('off', v <= 0); });
   }
 }

@@ -30,7 +30,7 @@ export const MODELS = {
   vintage_wooden_drawer_01: 1024, vintage_cabinet_01: 1024, side_table_tall_01: 512, painted_wooden_bench: 512,
   vintage_grandfather_clock_01: 1024, dining_chair_02: 1024, wooden_table_02: 1024, painted_wooden_chair_02: 512,
   painted_wooden_cabinet: 1024, painted_wooden_cabinet_02: 1024, wooden_bookshelf_worn: 1024, electric_stove: 512,
-  WoodenTable_01: 1024, GothicBed_01: 1024, old_bed_frame: 1024, ClassicNightstand_01: 512, Rockingchair_01: 1024,
+  WoodenTable_01: 1024, GothicBed_01: 1024, old_bed_frame: 1024, Rockingchair_01: 1024,
   WoodenChair_01: 1024, treasure_chest: 1024, spinning_wheel_01: 1024,
   // luces y decoración
   Chandelier_01: 1024, Chandelier_03: 1024, vintage_oil_lamp: 512, wooden_candlestick: 256, brass_candleholders: 512,
@@ -43,6 +43,10 @@ export const MODELS = {
   // sótano y jardín
   wooden_crate_01: 1024, cardboard_box_01: 1024, wine_barrel_01: 1024, Barrel_02: 1024, power_box_01: 1024,
   metal_tool_chest: 512, wooden_bucket_01: 512, rusted_spade_01: 512, steel_frame_shelves_02: 512,
+  // v4: muebles con puertas y cajones que se abren (botín) y objetos sueltos con física
+  GothicCabinet_01: 1024, GothicCommode_01: 1024, drawer_cabinet: 1024, painted_wooden_nightstand: 512, medical_box: 512,
+  ceramic_vase_01: 512, ceramic_vase_02: 512, ceramic_vase_03: 512, ceramic_vase_04: 512, brass_vase_03: 512, jug_01: 512, planter_pot_clay: 512,
+  can_rusted: 256, russian_food_cans_01: 256, wooden_bowl_02: 256, painted_wooden_stool: 512, ceramic_pot: 512,
 };
 // triángulos máximos (por defecto 14 000)
 const TRIS = {
@@ -51,6 +55,7 @@ const TRIS = {
   mantel_clock_01: 6000, power_box_01: 9000, cardboard_box_01: 4000, alarm_clock_01: 5000, dining_chair_02: 9000, gothic_coffee_table: 12000,
   Chandelier_03: 16000, Chandelier_01: 14000, rubber_duck_toy: 2500, magnifying_glass_01: 2500, vintage_electric_kettle: 7000, pot_enamel_01: 5000,
   WoodenChair_01: 9000, GothicBed_01: 16000, metal_tool_chest: 8000, wine_barrel_01: 8000, Rockingchair_01: 10000, steel_frame_shelves_02: 4000,
+  drawer_cabinet: 12000, ceramic_vase_01: 2000, ceramic_vase_02: 2000, ceramic_vase_03: 2000, ceramic_vase_04: 2000, jug_01: 3000, wooden_bowl_02: 2500, can_rusted: 1500, ceramic_pot: 2500, brass_vase_03: 2000,
 };
 // texturas de superficies (color + normal + ARM)
 export const TEXTURES = [

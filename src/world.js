@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { makeTex, paintTex } from './util.js';
 import { Assets } from './assets.js';
 import { createDecor } from './decor.js';
+import { installContainers } from './containers.js';
 
 export const Y = [-3.6, 0, 3.6, 7.2]; // sótano, planta baja, planta alta, ático
 export const WH = 3.3;
@@ -108,6 +109,7 @@ export function buildWorld(scene, quality = 1) {
   W.mat = mat; W.tex = tex;
   W.wainsOff = { 1: null, 2: null };
   const D = W.decor = createDecor(W);
+  installContainers(W);
 
   /** Fusiona toda la geometría estática que comparte material: cientos de mallas → una por material. */
   /** zona de una posición: piso 0-3 (el techo pertenece al piso de abajo) u 'o' (exterior, tejado) */
@@ -220,11 +222,28 @@ export function buildWorld(scene, quality = 1) {
   };
 
   const floorMat = [mat.floor0, mat.floor1, mat.floor2, mat.floor3];
+  /** rectángulo [x1,z1,x2,z2] menos los huecos: devuelve los trozos que quedan (huecos de escalera en losas y suelos) */
+  W.subRects = (r, holes = []) => {
+    let out = [r];
+    for (const h of holes) {
+      const nx = [];
+      for (const [a, b, c, d] of out) {
+        if (h[0] >= c || h[2] <= a || h[1] >= d || h[3] <= b) { nx.push([a, b, c, d]); continue; }
+        if (h[1] > b) nx.push([a, b, c, h[1]]); if (h[3] < d) nx.push([a, h[3], c, d]);
+        const z1 = Math.max(b, h[1]), z2 = Math.min(d, h[3]);
+        if (h[0] > a) nx.push([a, z1, h[0], z2]); if (h[2] < c) nx.push([h[2], z1, c, z2]);
+      }
+      out = nx;
+    }
+    return out;
+  };
   W.slab = (lvl, x1, z1, x2, z2, o = {}) => {
     const y = Y[lvl];
     const m = [mat.plaster, mat.plaster, floorMat[lvl], lvl === 1 ? mat.plaster : mat.ceiling, mat.plaster, mat.plaster];
-    W.addBox(x1, y - 0.3, z1, x2, y, z2, m, { col: false, cast: false });
-    if (o.walk !== false) W.surfaces.push({ x1, z1, x2, z2, y, lvl });
+    for (const [a, b, c, d] of W.subRects([x1, z1, x2, z2], o.holes)) {
+      W.addBox(a, y - 0.3, b, c, y, d, m, { col: false, cast: false });
+      if (o.walk !== false) W.surfaces.push({ x1: a, z1: b, x2: c, z2: d, y, lvl });
+    }
   };
 
   /* ---------- muros con revestimiento por habitación ---------- */
@@ -321,13 +340,13 @@ export function buildWorld(scene, quality = 1) {
   };
 
   /* ---------- rampas / escaleras ---------- */
-  W.ramp = (lvlBottom, x1, z1, x2, z2, axis, yLow, yHigh, lowAtMin) => {
+  W.ramp = (lvlBottom, x1, z1, x2, z2, axis, yLow, yHigh, lowAtMin, o = {}) => {
     const r = { x1, z1, x2, z2, axis, ya: lowAtMin ? yLow : yHigh, yb: lowAtMin ? yHigh : yLow };
     W.ramps.push(r);
-    D.stairs(r);
+    D.stairs(r, o);
     return r;
   };
-  const rampH = (r, x, z) => {
+  const rampH = W.rampH = (r, x, z) => {
     const t = r.axis === 'x' ? (x - r.x1) / (r.x2 - r.x1) : (z - r.z1) / (r.z2 - r.z1);
     return r.ya + (r.yb - r.ya) * t;
   };
@@ -438,11 +457,23 @@ export function buildWorld(scene, quality = 1) {
     const sx = f[0] ? d : w, sz = f[1] ? d : w;
     const col = W.col(x - sx / 2, y, z - sz / 2, x + sx / 2, y + h, z + sz / 2);
     const body = D.hide(openType, x, y, z, f, w, d, h);
-    const rec = { id, x, z, lvl, y, face: f, openType, occ: [], pos: new THREE.Vector3(x + f[0] * (d / 2 + 0.7), y + 1, z + f[1] * (d / 2 + 0.7)), inside: new THREE.Vector3(x, y, z), body, col };
+    const rec = { id, x, z, lvl, y, face: f, openType, occ: [], pos: new THREE.Vector3(x + f[0] * (d / 2 + 0.7), y + 1, z + f[1] * (d / 2 + 0.7)), inside: new THREE.Vector3(x, y, z), body, col, leaves: body.userData.leaves || [], dk: 0, dTo: 0, dHold: 0 };
     // yaw de cámara mirando hacia FUERA del armario (en dirección f)
     rec.yaw = Math.atan2(-f[0], -f[1]);
     rec.hp = 0;
     W.hides.push(rec); return rec;
+  };
+
+  /** puertas del escondite: 'pulse' (alguien entra o sale), 'insp' (ELLA lo abre de par en par y mira dentro) */
+  W.hideDoor = (h, mode) => {
+    if (!h.leaves.length) return;
+    if (mode === 'insp') { h.dTo = 1; h.dHold = 1.9; } else { h.dTo = Math.max(h.dTo, .55); h.dHold = Math.max(h.dHold, .35); }
+    if (!h.anim) { h.anim = true; W.anim.push(h.animF = (dt) => {
+      if (h.dHold > 0) h.dHold -= dt; else h.dTo = 0;
+      const sp = h.dTo > h.dk ? (h.dTo >= 1 ? 5 : 3.2) : 2.2; h.dk += Math.sign(h.dTo - h.dk) * Math.min(Math.abs(h.dTo - h.dk), dt * sp);
+      for (const l of h.leaves) l.rotation.y = l.userData.k * h.dk * 1.55;
+      if (h.dk <= 0 && h.dTo === 0) { h.anim = false; W.anim.splice(W.anim.indexOf(h.animF), 1); }
+    }); }
   };
 
   /* ---------- NAV ---------- */
@@ -488,8 +519,8 @@ export function buildWorld(scene, quality = 1) {
     if (!portalAt.size) for (const p of W.portals) {
       const a = nid(p.a.L, ix(p.a.x), iz(p.a.z)), b = nid(p.b.L, ix(p.b.x), iz(p.b.z));
       if (!portalAt.has(a)) portalAt.set(a, []); if (!portalAt.has(b)) portalAt.set(b, []);
-      portalAt.get(a).push({ to: b, cost: p.cost, via: p.via.map(v => ({ x: v[0], z: v[1], L: p.b.L })).concat([{ x: p.b.x, z: p.b.z, L: p.b.L }]) });
-      portalAt.get(b).push({ to: a, cost: p.cost, via: p.via.slice().reverse().map(v => ({ x: v[0], z: v[1], L: p.a.L })).concat([{ x: p.a.x, z: p.a.z, L: p.a.L }]) });
+      portalAt.get(a).push({ to: b, cost: p.cost, via: p.via.map(v => ({ x: v[0], z: v[1], L: p.b.L, v: 1 })).concat([{ x: p.b.x, z: p.b.z, L: p.b.L, v: 1 }]) });
+      portalAt.get(b).push({ to: a, cost: p.cost, via: p.via.slice().reverse().map(v => ({ x: v[0], z: v[1], L: p.a.L, v: 1 })).concat([{ x: p.a.x, z: p.a.z, L: p.a.L, v: 1 }]) });
     }
     const start = nid(sL, s[0], s[1]), goal = nid(gL, g[0], g[1]);
     const gScore = new Map([[start, 0]]), came = new Map(), closed = new Set();
@@ -515,7 +546,7 @@ export function buildWorld(scene, quality = 1) {
     }
     if (!came.has(goal) && start !== goal) return null;
     const out = []; let n = goal;
-    while (n !== start) { const c = came.get(n); if (c.via) for (let k = c.via.length - 1; k >= 0; k--) out.push(c.via[k]); const [L, i, j] = dec(n); out.push({ x: cx(i), z: cz(j), L }); n = c.from; }
+    while (n !== start) { const c = came.get(n); const [L, i, j] = dec(n); out.push({ x: cx(i), z: cz(j), L }); if (c.via) for (let k = c.via.length - 1; k >= 0; k--) out.push(c.via[k]); n = c.from; } // (se invierte: el tramo de escalera va ANTES de la celda de llegada)
     return out.reverse();
   };
 
