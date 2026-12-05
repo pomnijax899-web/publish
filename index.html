@@ -2,26 +2,41 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="theme-color" content="#050304">
 <title>MIAU… La Casa Ashgrove — Terror cooperativo 3D</title>
-<link rel="manifest" href="manifest.webmanifest">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <style>
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-html,body{height:100%;background:#030203;color:#d8cfc4;font-family:Georgia,'Times New Roman',serif;overflow:hidden;user-select:none}
-canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;filter:contrast(1.12) saturate(.85)}
-#grain{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;opacity:.14;mix-blend-mode:overlay;z-index:3}
+html,body{height:100%;background:#030203;color:#d8cfc4;font-family:Georgia,'Times New Roman',serif;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+body.hq canvas#c{filter:contrast(1.12) saturate(.85)}
+/* grano de película: textura fija que se desplaza en la GPU (sin coste de CPU) */
+#grain{position:fixed;left:-50%;top:-50%;width:200%;height:200%;pointer-events:none;opacity:.07;z-index:3;background-repeat:repeat;animation:grain .45s steps(1) infinite;will-change:transform}
+body.hq #grain{opacity:.13;mix-blend-mode:overlay}
+body.lq #grain{display:none}
+@keyframes grain{0%{transform:translate(0,0)}20%{transform:translate(-7%,4%)}40%{transform:translate(5%,-6%)}60%{transform:translate(-3%,-9%)}80%{transform:translate(8%,3%)}}
 #vig{position:fixed;inset:0;pointer-events:none;z-index:2;background:radial-gradient(ellipse at center,transparent 38%,rgba(0,0,0,.88) 100%);transition:background .5s}
-#redflash{position:fixed;inset:0;pointer-events:none;z-index:4;background:#600;opacity:0;transition:opacity .15s}
+#redflash{position:fixed;inset:0;pointer-events:none;z-index:4;background:radial-gradient(ellipse at center,rgba(90,0,0,.15) 25%,rgba(110,0,0,.75) 70%,#400 100%);opacity:0;transition:opacity .15s}
 #blackout{position:fixed;inset:0;pointer-events:none;z-index:5;background:#000;opacity:0;transition:opacity .4s}
-.screen{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 30%,#1a0b0b 0%,#050304 70%);text-align:center;padding:18px;overflow:auto}
+.screen{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 30%,#1a0b0b 0%,#050304 70%);text-align:center;padding:max(18px,env(safe-area-inset-top)) max(18px,env(safe-area-inset-right)) max(18px,env(safe-area-inset-bottom)) max(18px,env(safe-area-inset-left));overflow:auto;touch-action:pan-y}
+#menu::before{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 50% 120%,rgba(120,0,0,.25),transparent 60%);animation:breathe 6s ease-in-out infinite}
+.screen{justify-content:safe center}
+@media (max-height:520px){.screen h1{font-size:clamp(30px,11vh,60px)}.btn{padding:8px 18px;margin:5px auto;font-size:16px}.btn.small{padding:6px 12px;font-size:13px}.warn{margin-top:8px;font-size:12px}#menu>p{margin:6px!important}select,input{padding:6px;font-size:15px}.panel{padding:12px;font-size:14px}}
+@keyframes breathe{0%,100%{opacity:.5}50%{opacity:1}}
+.eyes{position:absolute;width:60px;height:14px;opacity:0;animation:blink 9s infinite}.eyes::before,.eyes::after{content:'';position:absolute;top:0;width:14px;height:8px;border-radius:50%;background:#ff2a1a;box-shadow:0 0 10px #f00,0 0 22px #a00}.eyes::before{left:0}.eyes::after{right:0}
+@keyframes blink{0%,70%,100%{opacity:0}72%,90%{opacity:.85}80%{opacity:.85;transform:scaleY(.15)}81%{transform:scaleY(1)}}
+.row{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:6px}
 .hidden{display:none!important}
 h1{font-size:clamp(34px,8vw,84px);letter-spacing:.08em;color:#b01818;text-shadow:0 0 22px #600,0 0 60px #300;font-weight:400;animation:flick 5s infinite}
 h1 small{display:block;font-size:.28em;letter-spacing:.5em;color:#8a7a6a;margin-top:6px}
 @keyframes flick{0%,92%,100%{opacity:1}93%{opacity:.4}94%{opacity:1}96%{opacity:.6}97%{opacity:1}}
 .btn{display:block;margin:7px auto;min-width:260px;padding:12px 22px;background:#150a0a;border:1px solid #5a1a1a;color:#e6d9cc;font:inherit;font-size:18px;letter-spacing:.1em;cursor:pointer;transition:.15s;text-transform:uppercase}
 .btn:hover,.btn:focus{background:#3a0e0e;border-color:#c02020;color:#fff;box-shadow:0 0 18px #500}
-.btn.small{min-width:0;display:inline-block;font-size:14px;padding:8px 14px}
+.btn.small{min-width:0;display:inline-block;font-size:14px;padding:8px 14px;margin:4px}
+a.btn{text-decoration:none}
+.btn.apk{border-color:#2a6a2a;background:#0b150b}.btn.apk:hover{background:#123a12;border-color:#3c3;box-shadow:0 0 18px #050}
 select,input{background:#120a0a;border:1px solid #5a1a1a;color:#e6d9cc;padding:10px;font:inherit;font-size:17px;text-align:center;margin:5px}
 .warn{max-width:560px;font-size:13px;color:#8a7a6a;margin-top:18px;line-height:1.5}
 .panel{max-width:620px;background:rgba(10,5,5,.85);border:1px solid #3a1212;padding:18px;margin:10px;text-align:left;line-height:1.5;font-size:15px}
@@ -31,18 +46,20 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
 #code{font-size:46px;letter-spacing:.35em;color:#e8d44d;margin:6px}
 /* HUD */
 #hud{position:fixed;inset:0;z-index:10;pointer-events:none}
+#hud>*{will-change:auto}
 #cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:rgba(255,255,255,.45)}
+#fps{position:absolute;left:50%;bottom:4px;transform:translateX(-50%);font:11px monospace;color:#7a7;opacity:.7}
 #prompt{position:absolute;left:50%;top:60%;transform:translateX(-50%);font-size:20px;text-shadow:0 0 6px #000,0 0 12px #000;color:#f0e4d4;text-align:center;max-width:80%}
 #prompt b{color:#ffcc55}
-#obj{position:absolute;left:16px;top:14px;max-width:46vw;font-size:14px;line-height:1.4;text-shadow:0 0 5px #000;color:#cfc3b3}
+#obj{position:absolute;left:max(16px,env(safe-area-inset-left));top:max(14px,env(safe-area-inset-top));max-width:46vw;font-size:14px;line-height:1.4;text-shadow:0 0 5px #000;color:#cfc3b3}
 #obj .ch{color:#b82020;letter-spacing:.15em;font-size:12px;text-transform:uppercase}
 #obj .t{color:#fff}
 #subs{position:absolute;left:50%;bottom:11%;transform:translateX(-50%);font-size:21px;color:#d6c0e0;text-shadow:0 0 8px #000,0 0 14px #50007a;max-width:80%;text-align:center;font-style:italic;letter-spacing:.04em}
-#bars{position:absolute;right:16px;bottom:16px;width:150px;font-size:11px;letter-spacing:.12em;color:#8a7a6a}
+#bars{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));width:150px;font-size:11px;letter-spacing:.12em;color:#8a7a6a}
 .bar{height:6px;background:#1a1010;border:1px solid #3a2222;margin:3px 0 8px}.bar i{display:block;height:100%;width:50%;background:#c9b26a}
-#inv{position:absolute;left:16px;bottom:16px;display:flex;gap:6px;flex-wrap:wrap;max-width:50vw}
+#inv{position:absolute;left:max(16px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));display:flex;gap:6px;flex-wrap:wrap;max-width:50vw}
 #inv span{background:rgba(20,10,10,.8);border:1px solid #4a2a2a;padding:3px 8px;font-size:12px;color:#d8cfc4}
-#party{position:absolute;right:16px;top:14px;font-size:12px;text-align:right}
+#party{position:absolute;right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));font-size:12px;text-align:right}
 #party div{margin:2px 0;text-shadow:0 0 4px #000}
 #eye{position:absolute;left:50%;top:14px;transform:translateX(-50%);font-size:12px;letter-spacing:.2em;color:#8a7a6a;text-align:center}
 #eye i{display:inline-block;width:70px;height:6px;background:#1a1010;border:1px solid #3a2222;vertical-align:middle;margin-left:6px}#eye i b{display:block;height:100%;background:#4f4;width:0}
@@ -50,7 +67,8 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
 #hidev{position:fixed;inset:0;z-index:6;pointer-events:none;background:linear-gradient(#000 44%,transparent 44%,transparent 54%,#000 54%);display:none}
 #breath{position:absolute;left:50%;bottom:24%;transform:translateX(-50%);width:200px;text-align:center;font-size:13px;display:none}
 /* modal */
-#modal{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.7)}
+#modal{position:fixed;inset:0;z-index:30;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.7);touch-action:manipulation}
+.xbtn{position:absolute;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));width:46px;height:46px;border-radius:50%;background:#2a1010;border:1px solid #7a2a2a;color:#fff;font-size:22px;cursor:pointer;z-index:2}
 #mbox{background:#e6d8bc;color:#2a1c10;padding:22px 26px;max-width:min(560px,92vw);font-size:17px;line-height:1.55;border:3px solid #3a2410;box-shadow:0 0 60px #000;font-family:'Courier New',monospace;text-align:left;max-height:86vh;overflow:auto}
 #mbox.dark{background:#16100f;color:#d8cfc4;border-color:#4a1a1a;text-align:center}
 #mbox h4{margin-bottom:8px;letter-spacing:.1em}
@@ -62,28 +80,65 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
 .sw i{position:absolute;left:8px;right:8px;height:38px;background:#b33;top:46px}.sw.up i{top:6px;background:#3b3}
 .book{display:inline-block;width:46px;height:120px;margin:4px;cursor:pointer;border:2px solid #000;opacity:1}.book.used{opacity:.25}
 .note-k{font-size:12px;color:#7a6a58;margin-top:12px}
-#journal{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center}
+#journal{position:fixed;inset:0;z-index:25;background:rgba(0,0,0,.88);display:flex;align-items:center;justify-content:center;touch-action:pan-y}
 #jbox{background:#d8c9a8;color:#2a1c10;padding:20px 26px;width:min(640px,94vw);max-height:84vh;overflow:auto;font-family:'Courier New',monospace;font-size:14px;line-height:1.5}
 #jbox p{border-bottom:1px dashed #8a7a58;padding:6px 0}
 #end{z-index:40}
-#touch{position:fixed;inset:0;z-index:9;display:none}
-#joy{position:absolute;left:24px;bottom:24px;width:130px;height:130px;border-radius:50%;background:rgba(255,255,255,.08);border:2px solid rgba(255,255,255,.2)}
-#joy i{position:absolute;left:40px;top:40px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.25)}
-.tb{position:absolute;width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,.12);border:2px solid rgba(255,255,255,.3);color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center;pointer-events:auto}
+/* ===== controles táctiles ===== */
+#touch{position:fixed;inset:0;z-index:9;display:none;touch-action:none;--sr:env(safe-area-inset-right);--sl:env(safe-area-inset-left);--sb:env(safe-area-inset-bottom)}
+#joy{position:absolute;left:calc(90px + var(--sl));top:calc(100% - 100px - var(--sb));width:min(140px,27vh);height:min(140px,27vh);transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.05),rgba(255,255,255,.1));border:2px solid rgba(255,255,255,.16);opacity:.45;transition:opacity .15s;pointer-events:none}
+#joy.on{opacity:1}
+#joy i{position:absolute;left:50%;top:50%;width:44%;height:44%;transform:translate(-50%,-50%);border-radius:50%;background:rgba(230,215,200,.32);border:2px solid rgba(255,255,255,.4);box-shadow:0 0 14px rgba(0,0,0,.6)}
+.tb{position:absolute;width:min(60px,13vh);height:min(60px,13vh);border-radius:50%;background:rgba(20,12,12,.45);border:2px solid rgba(255,255,255,.28);color:#efe6da;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;font:700 15px Georgia,serif;touch-action:none;-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);transition:transform .08s,background .15s}
+.tb svg{width:52%;height:52%}
+.tb.press{transform:scale(.9);background:rgba(160,30,30,.55)}
+.tb.on{border-color:#ffcc55;color:#ffdc80;box-shadow:0 0 14px rgba(255,190,60,.35)}
+.tb.off{opacity:.35}.tb.tired{border-color:#c33;color:#f66}
+.tb small{position:absolute;bottom:calc(100% + 6px);white-space:nowrap;font:600 12px Georgia,serif;background:rgba(0,0,0,.6);padding:2px 8px;border-radius:8px;pointer-events:none}
+.tb small:empty{display:none}
+.tb em{position:absolute;right:-4px;top:-4px;font:700 11px sans-serif;background:#5a1a1a;border-radius:9px;padding:1px 6px;font-style:normal}
+.tb.big{width:min(88px,19vh);height:min(88px,19vh);right:calc(26px + var(--sr));bottom:calc(84px + var(--sb))}
+.tb.big:not(.on){opacity:.55}
+#tCrouch{right:calc(128px + var(--sr));bottom:calc(20px + var(--sb))}
+#tRun{right:calc(28px + var(--sr));bottom:calc(14px + var(--sb))}
+#tLight{right:calc(130px + var(--sr));bottom:calc(104px + var(--sb))}
+#tUV{right:calc(200px + var(--sr));bottom:calc(58px + var(--sb))}
+#tThrow{right:calc(118px + var(--sr));bottom:calc(178px + var(--sb))}
+#tBreath{right:calc(128px + var(--sr));bottom:calc(20px + var(--sb))}
+#tTop{position:absolute;top:max(8px,env(safe-area-inset-top));right:calc(10px + var(--sr));display:flex;gap:8px}
+.tb.sm{position:static;width:42px;height:42px}
+body.touch #bars{top:calc(34px + env(safe-area-inset-top));bottom:auto;left:50%;right:auto;transform:translateX(-50%);width:auto;display:grid;grid-template-rows:auto auto;grid-auto-flow:column;grid-auto-columns:74px;column-gap:12px;font-size:9px}
+body.touch .bar{margin:2px 0 0;height:5px}
+body.touch #party{top:calc(60px + env(safe-area-inset-top))}
+body.touch #obj{font-size:12px;max-width:38vw}
+body.touch #inv{left:50%;transform:translateX(-50%);bottom:max(6px,env(safe-area-inset-bottom));max-width:34vw;justify-content:center}
+body.touch #inv span{font-size:10px;padding:2px 6px}
+body.touch #subs{bottom:22%;font-size:17px;max-width:60%}
+body.touch #prompt{font-size:16px;top:63%}
+body.touch #cross{width:4px;height:4px;margin:-2px}
+body.touch #breath{bottom:36%}
+body.touch .keys{grid-template-columns:repeat(3,58px)}
+/* aviso de girar el teléfono */
+#rotate{position:fixed;inset:0;z-index:60;background:#050304;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:#c9b9a9;font-size:18px;text-align:center;padding:30px}
+#rotate .ph{width:46px;height:80px;border:3px solid #c02020;border-radius:9px;animation:rot 2s ease-in-out infinite}
+@keyframes rot{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+@media (orientation:portrait){body.touch.playing #rotate{display:flex}}
 </style>
 </head>
 <body>
-<canvas id="c"></canvas><canvas id="grain" width="160" height="90"></canvas><div id="vig"></div><div id="redflash"></div><div id="blackout"></div>
+<canvas id="c"></canvas><div id="grain"></div><div id="vig"></div><div id="redflash"></div><div id="blackout"></div>
 <div id="hidev"></div>
 
 <div id="menu" class="screen">
+  <div class="eyes" style="left:12%;top:22%"></div><div class="eyes" style="right:14%;top:64%;animation-delay:4.5s"></div>
   <h1>MIAU…<small>LA CASA ASHGROVE</small></h1>
   <p style="margin:14px;color:#8a7a6a;max-width:520px">Eres cuidador de una gatita. Solo tienes que mantenerla contenta hasta el amanecer.</p>
   <button class="btn" id="bSolo">Jugar solo</button>
   <button class="btn" id="bMulti">Multijugador (2–8)</button>
   <div><label style="font-size:14px;color:#8a7a6a">Dificultad</label>
   <select id="diff"><option value="0">Fácil</option><option value="1" selected>Normal</option><option value="2">Pesadilla</option><option value="3">Locura</option></select></div>
-  <button class="btn small" id="bHow">Cómo jugar</button> <button class="btn small" id="bSet">Ajustes</button>
+  <div class="row"><button class="btn small" id="bHow">Cómo jugar</button><button class="btn small" id="bSet">Ajustes</button><button class="btn small" id="bFs">⛶ Pantalla completa</button></div>
+  <div class="row"><a class="btn small apk" id="bApk" href="descargas/MIAU-Ashgrove.apk" download="MIAU-Ashgrove.apk">⬇ Descargar para Android (APK)</a></div>
   <p class="warn">⚠ Contenido de terror intenso: sustos fuertes, luces intermitentes y sonidos graves. Se recomienda jugar de noche, con audífonos. Desde Ajustes puedes reducir los destellos.</p>
 </div>
 
@@ -100,10 +155,11 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
 <div id="how" class="screen hidden">
   <div class="panel"><h3>Cómo jugar</h3>
   <p>Mishi es una gatita muy querida… y muy sensible. Cuida de ella: cumple sus encargos antes de que se desespere. Si se enoja, cambia. Y si se enoja del todo…</p>
-  <p><kbd>WASD</kbd> moverse · <kbd>Shift</kbd> correr (hace ruido) · <kbd>C</kbd> agacharse (silencio) · <kbd>E</kbd> interactuar / esconderse · <kbd>F</kbd> linterna · <kbd>U</kbd> luz UV · <kbd>Q</kbd> lanzar objeto (distracción) · <kbd>Tab</kbd> diario · <kbd>Espacio</kbd> contener la respiración (escondido) · <kbd>Esc</kbd> pausa.</p>
+  <p><kbd>WASD</kbd> moverse · <kbd>Shift</kbd> correr (gasta estamina y hace ruido) · <kbd>C</kbd> agacharse (silencio) · <kbd>E</kbd> interactuar / esconderse · <kbd>F</kbd> linterna · <kbd>U</kbd> luz UV · <kbd>Q</kbd> lanzar objeto (distracción) · <kbd>Tab</kbd> diario · <kbd>Espacio</kbd> contener la respiración (escondido) · <kbd>Esc</kbd> pausa.</p>
   <p>Todo hace ruido. El ruido enfurece a Mishi y la atrae. Resuelve acertijos, busca llaves y notas; usa armarios y camas para esconderte cuando se transforme. Mantén sus tareas al día: cuanto más tarda, más se desespera.</p>
-  <p>En multijugador el anfitrión crea una sala y comparte el código de 5 letras. Si un compañero cae, mantén <kbd>E</kbd> sobre él para levantarlo.</p>
-  <p>Móvil: joystick izquierdo, arrastra a la derecha para mirar, botones de acción.</p></div>
+  <p>Si se transforma, apúntale con la <b>luz UV</b>: la aturde unos segundos (tarda en recargarse). Correr cansa: si te agotas, jadeas y te oye.</p>
+  <p>En multijugador el anfitrión crea una sala y comparte el código de 5 letras. Si un compañero cae, mantén <kbd>E</kbd> sobre él para levantarlo. Todos oyen los gritos de los demás.</p>
+  <p><b>Móvil:</b> pon el pulgar izquierdo en cualquier parte de la mitad izquierda para mover (empújalo al tope para correr), arrastra en la derecha para mirar. El botón grande ✋ muestra lo que puedes hacer; mantenlo para levantar a un compañero o recitar el ritual. Juega en horizontal y en pantalla completa.</p></div>
   <button class="btn" id="bHowBack">Volver</button>
 </div>
 
@@ -111,25 +167,30 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
   <div class="panel"><h3>Ajustes</h3>
   <p><label>Volumen <input type="range" id="sVol" min="0" max="1" step=".05" value=".9"></label></p>
   <p><label>Sensibilidad <input type="range" id="sSens" min=".3" max="2.5" step=".1" value="1"></label></p>
-  <p><label>Calidad <select id="sQual"><option value="0">Baja</option><option value="1" selected>Media</option><option value="2">Alta</option></select></label></p>
+  <p><label>Calidad <select id="sQual"><option value="0">Baja (móviles, máxima fluidez)</option><option value="1" selected>Media</option><option value="2">Alta (sombras y relieve)</option></select></label></p>
+  <p><label><input type="checkbox" id="sDyn" checked> Resolución dinámica (mantiene ~60 fps)</label></p>
+  <p><label><input type="checkbox" id="sVib" checked> Vibración (móvil)</label></p>
+  <p><label><input type="checkbox" id="sFps"> Mostrar fps</label></p>
   <p><label><input type="checkbox" id="sFlash"> Reducir destellos y sustos</label></p>
   <p><label><input type="checkbox" id="sSubs" checked> Subtítulos de la voz de Mishi</label></p></div>
   <button class="btn" id="bSetBack">Volver</button>
 </div>
 
-<div id="pause" class="screen hidden" style="background:rgba(0,0,0,.8);z-index:25"><h1 style="font-size:46px">Pausa</h1><button class="btn" id="bResume">Continuar</button><button class="btn" id="bQuit">Salir al menú</button></div>
+<div id="pause" class="screen hidden" style="background:rgba(0,0,0,.8);z-index:25"><h1 style="font-size:46px">Pausa</h1><button class="btn" id="bResume">Continuar</button><button class="btn" id="bFs2">⛶ Pantalla completa</button><button class="btn" id="bQuit">Salir al menú</button></div>
 <div id="end" class="screen hidden"><h1 id="endT"></h1><p id="endP" style="max-width:560px;margin:18px;line-height:1.6"></p><button class="btn" id="bEnd">Volver al menú</button></div>
 
 <div id="hud" class="hidden">
   <div id="cross"></div><div id="prompt"></div><div id="obj"></div><div id="subs"></div>
   <div id="eye">MISHI<i><b id="angbar"></b></i></div>
   <div id="party"></div><div id="inv"></div>
-  <div id="bars"><div>RUIDO</div><div class="bar"><i id="noiseBar"></i></div><div>BATERÍA</div><div class="bar"><i id="batBar"></i></div></div>
+  <div id="bars"><div>RUIDO</div><div class="bar"><i id="noiseBar"></i></div><div>BATERÍA</div><div class="bar"><i id="batBar"></i></div><div>ESTAMINA</div><div class="bar"><i id="stamBar"></i></div></div>
+  <div id="fps"></div>
   <div id="breath"><div>RESPIRACIÓN</div><div class="bar"><i id="breathBar"></i></div></div>
 </div>
-<div id="modal" class="hidden"><div id="mbox"></div></div>
-<div id="journal" class="hidden"><div id="jbox"></div></div>
-<div id="touch"><div id="joy"><i></i></div></div>
+<div id="modal" class="hidden"><button class="xbtn" id="mclose" aria-label="Cerrar">✕</button><div id="mbox"></div></div>
+<div id="journal" class="hidden"><button class="xbtn" id="jclose" aria-label="Cerrar">✕</button><div id="jbox"></div></div>
+<div id="touch"></div>
+<div id="rotate"><div class="ph"></div><p>Gira el teléfono a horizontal para jugar</p></div>
 <script type="module" src="/src/main.js"></script>
 </body>
 </html>

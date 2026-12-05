@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { makeTex, boxGeo, paintTex } from './util.js';
 
 export const Y = [-3.6, 0, 3.6, 7.2]; // sótano, planta baja, planta alta, ático
@@ -6,21 +7,66 @@ export const WH = 3.3;
 const T = 0.2; // grosor muro
 const CELL = 0.5, NX0 = -8, NZ0 = -8, NXN = 84, NZN = 112;
 
-export function buildWorld(scene) {
-  const W = { colliders: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group() };
+/** quality: 0 baja (Lambert, sin relieve) · 1 media · 2 alta (PBR + relieve) */
+export function buildWorld(scene, quality = 1) {
+  const W = { colliders: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group(), quality };
   scene.add(W.group);
 
   /* ---------- materiales ---------- */
   const tex = { wood: makeTex('wood'), paper: makeTex('paper'), plaster: makeTex('plaster'), stone: makeTex('stone'), grass: makeTex('grass'), stairs: makeTex('stairs'), fabric: makeTex('fabric'), metal: makeTex('metal') };
-  const M = (map, o = {}) => new THREE.MeshStandardMaterial({ map, roughness: 0.92, metalness: 0.02, ...o });
-  const mat = {
-    wood: M(tex.wood), paper: M(tex.paper), plaster: M(tex.plaster), stone: M(tex.stone), grass: M(tex.grass), stairs: M(tex.stairs),
-    fabric: M(tex.fabric), metal: M(tex.metal, { metalness: .5, roughness: .6 }),
-    dark: new THREE.MeshStandardMaterial({ color: 0x1a1210, roughness: 1 }),
-    door: new THREE.MeshStandardMaterial({ map: tex.wood, color: 0x8a7060, roughness: .9 }),
-    black: new THREE.MeshBasicMaterial({ color: 0x000000 }),
+  const pbr = quality >= 1;
+  const M = (map, o = {}) => {
+    const { metalness = 0.02, roughness = 0.92, bump = .02, ...rest } = o;
+    if (!pbr) return new THREE.MeshLambertMaterial({ map, ...rest });
+    const m = new THREE.MeshStandardMaterial({ map, roughness, metalness, ...rest });
+    if (quality >= 2 && map) { m.bumpMap = map; m.bumpScale = bump * 60; }
+    return m;
   };
-  W.mat = mat;
+  const mat = {
+    wood: M(tex.wood), paper: M(tex.paper), plaster: M(tex.plaster, { bump: .03 }), stone: M(tex.stone, { bump: .05 }), grass: M(tex.grass), stairs: M(tex.stairs),
+    fabric: M(tex.fabric, { bump: .01 }), metal: M(tex.metal, { metalness: .5, roughness: .6 }),
+    dark: M(null, { color: 0x1a1210, roughness: 1 }),
+    door: M(tex.wood, { color: 0x8a7060, roughness: .9 }),
+    black: new THREE.MeshBasicMaterial({ color: 0x000000 }),
+    knob: M(null, { color: 0x9a7b3a, metalness: .8, roughness: .4 }),
+    rug: M(tex.fabric, { color: 0x9a6a5a }),
+    glass: new THREE.MeshBasicMaterial({ color: 0x1b2a44, transparent: true, opacity: .85 }),
+    wax: new THREE.MeshBasicMaterial({ color: 0xd8cfb0 }),
+  };
+  W.mat = mat; W.tex = tex;
+  W.shared = new Set(Object.values(mat));
+
+  /** Fusiona toda la geometría estática que comparte material: cientos de mallas → una por material. */
+  W.finalize = () => {
+    const buckets = new Map(), drop = [];
+    W.group.updateMatrixWorld(true);
+    const take = (geo, m, cast) => { const k = m.uuid + (cast ? 'c' : ''); if (!buckets.has(k)) buckets.set(k, { m, cast, geos: [] }); buckets.get(k).geos.push(geo); };
+    const norm = (g) => { const n = g.index ? g.toNonIndexed() : g.clone(); for (const a of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(a)) n.deleteAttribute(a); return n; };
+    W.group.traverse(o => {
+      if (!o.isMesh || o.userData.dynamic || o.isInstancedMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      if (!mats.every(m => W.shared.has(m))) return;
+      const g = norm(o.geometry); g.applyMatrix4(o.matrixWorld);
+      if (!g.attributes.uv) return;
+      if (Array.isArray(o.material)) {
+        for (const gr of g.groups) { // los grupos sobreviven a toNonIndexed (en vértices)
+          const sub = new THREE.BufferGeometry();
+          for (const a of ['position', 'normal', 'uv']) { const at = g.attributes[a]; sub.setAttribute(a, new THREE.BufferAttribute(at.array.slice(gr.start * at.itemSize, (gr.start + gr.count) * at.itemSize), at.itemSize)); }
+          take(sub, o.material[gr.materialIndex], o.castShadow);
+        }
+      } else take(g, o.material, o.castShadow);
+      drop.push(o);
+    });
+    for (const o of drop) { o.parent.remove(o); o.geometry.dispose(); }
+    for (const { m, cast, geos } of buckets.values()) {
+      const merged = mergeGeometries(geos, false); if (!merged) continue;
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, m); mesh.castShadow = cast; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.userData.merged = true;
+      W.group.add(mesh); geos.forEach(g => g.dispose());
+    }
+    W.group.traverse(o => { if (!o.userData.dynamic && !o.isGroup) { o.updateMatrix(); o.matrixAutoUpdate = false; } });
+    W.merged = { from: drop.length, to: buckets.size };
+  };
   const wallMat = [mat.stone, mat.paper, mat.plaster, mat.plaster];
 
   /* ---------- primitivas ---------- */
@@ -52,8 +98,8 @@ export function buildWorld(scene) {
     pivot.position.set(hx, y, hz);
     const panel = new THREE.Mesh(ax === 'x' ? new THREE.BoxGeometry(w - 0.04, 2.4, 0.07) : new THREE.BoxGeometry(0.07, 2.4, w - 0.04), mat.door);
     panel.position.set(ax === 'x' ? w / 2 : 0, 1.2, ax === 'x' ? 0 : w / 2);
-    panel.castShadow = true; pivot.add(panel);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), new THREE.MeshStandardMaterial({ color: 0x9a7b3a, metalness: .8, roughness: .4 }));
+    panel.castShadow = true; panel.userData.dynamic = true; pivot.add(panel);
+    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), mat.knob); knob.userData.dynamic = true;
     knob.position.set(ax === 'x' ? w - 0.2 : 0.05, 1.05, ax === 'x' ? 0.05 : w - 0.2); pivot.add(knob);
     W.group.add(pivot);
     const col = ax === 'x'
@@ -122,9 +168,20 @@ export function buildWorld(scene) {
     return best;
   };
   W.levelOfY = (y) => (y < -1.8 ? 0 : y < 1.8 ? 1 : y < 5.4 ? 2 : 3);
+  /* rejilla espacial (celdas de 2 m) para no recorrer todos los colisionadores en cada frame */
+  const CG = 2, cgKey = (i, j) => (i + 64) * 4096 + (j + 64);
+  W.cellsNear = (x, z, r) => {
+    if (!W._cg) {
+      W._cg = new Map();
+      for (const c of W.colliders) for (let i = Math.floor(c.x1 / CG); i <= Math.floor(c.x2 / CG); i++) for (let j = Math.floor(c.z1 / CG); j <= Math.floor(c.z2 / CG); j++) { const k = cgKey(i, j); let a = W._cg.get(k); if (!a) W._cg.set(k, a = []); a.push(c); }
+    }
+    const out = W._near || (W._near = new Set()); out.clear();
+    for (let i = Math.floor((x - r) / CG); i <= Math.floor((x + r) / CG); i++) for (let j = Math.floor((z - r) / CG); j <= Math.floor((z + r) / CG); j++) { const a = W._cg.get(cgKey(i, j)); if (a) for (const c of a) out.add(c); }
+    return out;
+  };
   W.collide = (p, r, h = 1.7) => {
-    const feet = p.y;
-    for (let it = 0; it < 2; it++) for (const c of W.colliders) {
+    const feet = p.y, near = [...W.cellsNear(p.x, p.z, r + .1)];
+    for (let it = 0; it < 2; it++) for (const c of near) {
       if (!c.on) continue;
       if (feet + 0.35 >= c.y1 || feet + h <= c.y0) continue;
       if (c.ramp && feet >= rampH(c.ramp, Math.min(Math.max(p.x, c.ramp.x1), c.ramp.x2), Math.min(Math.max(p.z, c.ramp.z1), c.ramp.z2)) - 0.3) continue;
@@ -145,9 +202,10 @@ export function buildWorld(scene) {
       if (!c.on || c.ramp) continue;
       if (c.y1 - c.y0 < 1.5 || y + 1.2 < c.y0 || y + 1.2 > c.y1) continue;
       let t0 = 0, t1 = 1; const dx = bx - ax, dz = bz - az;
-      for (const [p, q, lo, hi] of [[dx, ax, c.x1, c.x2], [dz, az, c.z1, c.z2]]) {
+      for (let ax2 = 0; ax2 < 2; ax2++) {
+        const p = ax2 ? dz : dx, q = ax2 ? az : ax, lo = ax2 ? c.z1 : c.x1, hi = ax2 ? c.z2 : c.x2;
         if (Math.abs(p) < 1e-9) { if (q < lo || q > hi) { t0 = 2; break; } }
-        else { let a = (lo - q) / p, b = (hi - q) / p; if (a > b) [a, b] = [b, a]; t0 = Math.max(t0, a); t1 = Math.min(t1, b); if (t0 > t1) { t0 = 2; break; } }
+        else { let a = (lo - q) / p, b = (hi - q) / p; if (a > b) { const tt = a; a = b; b = tt; } if (a > t0) t0 = a; if (b < t1) t1 = b; if (t0 > t1) { t0 = 2; break; } }
       }
       if (t0 <= t1) return false;
     }
@@ -157,15 +215,45 @@ export function buildWorld(scene) {
   /* ---------- luces / decals / items / hide ---------- */
   W.lamp = (x, y, z, on = true) => { W.lamps.push({ pos: new THREE.Vector3(x, y, z), on, intensity: 1 }); const m = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd9a0 })); m.position.set(x, y, z); W.group.add(m); W.lamps[W.lamps.length - 1].mesh = m; };
   W.decal = (x, y, z, ry, w, h, kind, text, min = 0) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: paintTex(kind, text), transparent: true, depthWrite: false, opacity: kind === 'uv' ? 0.95 : 0.9 }));
-    m.position.set(x, y, z); m.rotation.y = ry; m.visible = min <= 0 && kind !== 'uv'; W.group.add(m);
+    const key = kind + '|' + text; W._decalTex = W._decalTex || {};
+    const map = (kind === 'scratch' || kind === 'trail' || kind === 'web') ? (W._decalTex[key] || (W._decalTex[key] = paintTex(kind, text))) : paintTex(kind, text);
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, opacity: kind === 'uv' ? 0.95 : 0.9, side: kind === 'web' ? THREE.DoubleSide : THREE.FrontSide }));
+    m.position.set(x, y, z); m.rotation.y = ry; m.visible = min <= 0 && kind !== 'uv'; m.userData.dynamic = true; W.group.add(m);
     W.decals.push({ mesh: m, min, kind }); return m;
   };
   W.painting = (x, y, z, ry, kind = 'portrait') => W.decal(x, y, z, ry, 1.1, 1.1, kind, '', 0);
+  /** decal en el suelo (rastros de sangre) que aparece con el enojo */
+  W.floorDecal = (x, y, z, rot, w, h, kind, min = 0) => {
+    const m = W.decal(x, y + 0.012, z, 0, w, h, kind, '', min); m.rotation.set(-Math.PI / 2, 0, rot);
+    m.material.polygonOffset = true; m.material.polygonOffsetFactor = -2; return m;
+  };
+  /** ventana con vidrio azulado (brilla con los relámpagos) en un muro exterior. n = normal hacia el interior */
+  W.window = (lvl, x, z, axis, n, w = 1.1, h = 1.2, y0 = 1.15) => {
+    const y = Y[lvl] + y0 + h / 2, off = 0.106;
+    for (const s of [n, -n]) { // cara interior y exterior
+      const g = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat.glass);
+      if (axis === 'x') { g.position.set(x, y, z + s * off); g.rotation.y = s > 0 ? 0 : Math.PI; } else { g.position.set(x + s * off, y, z); g.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2; }
+      W.group.add(g);
+      const bars = [[0, 0, w + .12, .07], [0, h / 2 + .03, w + .12, .07], [0, -h / 2 - .03, w + .16, .1], [0, 0, .06, h], [-w / 2 - .03, 0, .07, h + .1], [w / 2 + .03, 0, .07, h + .1]];
+      for (const [bx, by, bw, bh] of bars) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? bw : .05, bh, axis === 'x' ? .05 : bw), mat.dark);
+        if (axis === 'x') b.position.set(x + bx, y + by, z + s * (off + .02)); else b.position.set(x + s * (off + .02), y + by, z + bx);
+        W.group.add(b);
+      }
+    }
+    W.windows = (W.windows || 0) + 1;
+  };
+  /** llama de vela (parpadea en fx.js) */
+  W.flames = [];
+  W.flame = (x, y, z, s = 1) => {
+    if (!W.flameMat) W.flameMat = new THREE.SpriteMaterial({ map: paintTex('flame'), color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(.025 * s, .03 * s, .16 * s, 6), mat.wax); c.position.set(x, y + .08 * s, z); W.group.add(c);
+    const f = new THREE.Sprite(W.flameMat); f.position.set(x, y + .2 * s, z); f.scale.set(.07 * s, .14 * s, 1); f.userData.dynamic = true; f.userData.s = s; W.group.add(f); W.flames.push(f);
+  };
   W.item = (id, x, y, z, color, shape = 'box', size = 0.18) => {
     const g = shape === 'sphere' ? new THREE.SphereGeometry(size / 1.6, 12, 12) : shape === 'bottle' ? new THREE.CylinderGeometry(size / 3, size / 2.4, size * 1.6, 10) : shape === 'key' ? new THREE.TorusGeometry(size / 2, size / 6, 6, 12) : new THREE.BoxGeometry(size * 1.4, size, size);
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: .35, roughness: .5, metalness: .3 }));
-    m.position.set(x, y, z); m.castShadow = true; W.group.add(m); W.items[id] = m; return m;
+    const m = new THREE.Mesh(g, W.quality ? new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: .35, roughness: .5, metalness: .3 }) : new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: .4 }));
+    m.position.set(x, y, z); m.castShadow = true; m.userData.dynamic = true; m.userData.spin = shape !== 'bottle'; m.userData.y0 = y; W.group.add(m); W.items[id] = m; return m;
   };
   /** armario/escondite: face = dirección hacia donde mira la puerta */
   W.hide = (id, x, z, lvl, face, w = 1.0, d = 0.65, h = 2.1, openType = 'closet') => {
@@ -224,8 +312,8 @@ export function buildWorld(scene) {
   W.isWalkable = (L, x, z) => { const i = ix(x), j = iz(z); return i >= 0 && j >= 0 && i < NXc && j < NZc && !!walk[L][j * NXc + i]; };
   W.path = (sx, sz, sL, gx, gz, gL) => {
     const s = snap(sL, sx, sz), g = snap(gL, gx, gz); if (!s || !g) return null;
-    const portalAt = new Map();
-    for (const p of W.portals) {
+    const portalAt = W._portalAt || (W._portalAt = new Map());
+    if (!portalAt.size) for (const p of W.portals) {
       const a = nid(p.a.L, ix(p.a.x), iz(p.a.z)), b = nid(p.b.L, ix(p.b.x), iz(p.b.z));
       if (!portalAt.has(a)) portalAt.set(a, []); if (!portalAt.has(b)) portalAt.set(b, []);
       portalAt.get(a).push({ to: b, cost: p.cost, via: p.via.map(v => ({ x: v[0], z: v[1], L: p.b.L })).concat([{ x: p.b.x, z: p.b.z, L: p.b.L }]) });
@@ -264,9 +352,10 @@ export function buildWorld(scene) {
     for (const d of Object.values(W.doors)) {
       d.target = d.open ? 1 : 0;
       if (Math.abs(d.angle - d.target) > 0.001) {
-        d.angle += Math.sign(d.target - d.angle) * Math.min(Math.abs(d.target - d.angle), dt * 2.2);
+        d.angle += Math.sign(d.target - d.angle) * Math.min(Math.abs(d.target - d.angle), dt * (d.slam ? 10 : 2.2));
         d.pivot.rotation.y = d.sign * d.angle * Math.PI * 0.5 * (d.ax === 'x' ? 1 : -1);
       }
+      else d.slam = false;
       d.col.on = d.angle < 0.55;
     }
   };

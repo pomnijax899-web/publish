@@ -118,6 +118,31 @@ export function paintTex(kind, text = '') {
     x.lineWidth = 5; x.beginPath(); x.moveTo(128, 128); x.lineTo(128 + 80 * Math.sin(Math.PI * 2 * (15 / 60)), 128 - 80 * Math.cos(Math.PI * 2 * (15 / 60))); x.stroke();
   } else if (kind === 'label') {
     x.clearRect(0, 0, 256, 64);
+  } else if (kind === 'scratch') { // zarpazos
+    x.clearRect(0, 0, 256, 256);
+    for (let s = 0; s < 2; s++) {
+      const ox = 50 + s * 90 + Math.random() * 20, oy = 30 + Math.random() * 30;
+      for (let i = 0; i < 4; i++) {
+        x.strokeStyle = 'rgba(20,6,4,.9)'; x.lineWidth = 7 - i * .6; x.lineCap = 'round';
+        x.beginPath(); x.moveTo(ox + i * 16, oy); x.bezierCurveTo(ox + i * 16 + 10, oy + 60, ox + i * 18 + 4, oy + 120, ox + i * 20 + 14, oy + 170); x.stroke();
+        x.strokeStyle = 'rgba(110,10,10,.55)'; x.lineWidth = 2; x.stroke();
+      }
+    }
+  } else if (kind === 'trail') { // rastro de sangre en el suelo
+    x.clearRect(0, 0, 256, 256);
+    for (let i = 0; i < 26; i++) { const px = 128 + (Math.random() - .5) * 60, py = i * 10, r = 6 + Math.random() * 16; x.fillStyle = `rgba(${70 + Math.random() * 40},0,0,${.55 + Math.random() * .3})`; x.beginPath(); x.ellipse(px, py, r, r * .6, Math.random() * 3, 0, 6.3); x.fill(); }
+    for (let i = 0; i < 4; i++) { x.fillStyle = 'rgba(60,0,0,.7)'; x.beginPath(); x.ellipse(70 + i * 40, 40 + Math.random() * 180, 9, 13, 0, 0, 6.3); x.fill(); } // huellas
+  } else if (kind === 'web') { // telaraña en abanico desde el borde superior
+    x.clearRect(0, 0, 256, 256); x.strokeStyle = 'rgba(225,225,215,.6)'; x.lineWidth = 1.3;
+    for (let a = 0; a <= 10; a++) { const ang = a / 10 * Math.PI; x.beginPath(); x.moveTo(128, 0); x.lineTo(128 + Math.cos(ang) * 200, Math.sin(ang) * 250); x.stroke(); }
+    for (let r = 16; r < 240; r += 16 + Math.random() * 10) { x.beginPath(); for (let a = 0; a <= 10; a++) { const ang = a / 10 * Math.PI, rr = r * (0.9 + Math.random() * .15); const px = 128 + Math.cos(ang) * rr * .8, py = Math.sin(ang) * rr; a ? x.lineTo(px, py) : x.moveTo(px, py); } x.stroke(); }
+  } else if (kind === 'flame') {
+    const g = x.createRadialGradient(128, 160, 4, 128, 140, 110); g.addColorStop(0, 'rgba(255,250,220,1)'); g.addColorStop(.25, 'rgba(255,190,80,.9)'); g.addColorStop(.6, 'rgba(200,70,10,.35)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.beginPath(); x.ellipse(128, 140, 60, 116, 0, 0, 6.3); x.fill();
+  } else if (kind === 'beam') { // cono de luz de la linterna
+    // arriba = punta del cono (junto a la cámara): empieza invisible para no dibujar una franja, se intensifica y se desvanece al final
+    const g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(.3, 'rgba(255,255,255,.75)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g; x.fillRect(0, 0, 256, 256);
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }

@@ -15,7 +15,7 @@ export function buildHouse(W, rng) {
   W.slab(2, 0, 0, 26, 14); W.slab(2, 0, 14, 14.4, 16); W.slab(2, 19.2, 14, 26, 16); // planta alta (hueco escalera)
   W.slab(3, 0, 0, 26, 16, { walk: false }); W.surfaces.push({ x1: 21, z1: 10, x2: 26, z2: 16, y: A, lvl: 3 }); // ático
   // exterior
-  const ext = (x1, z1, x2, z2) => { const m = new THREE.Mesh(new THREE.PlaneGeometry(x2 - x1, z2 - z1), mat.grass); mat.grass.map.repeat.set((x2 - x1) / 3, (z2 - z1) / 3); m.rotation.x = -Math.PI / 2; m.position.set((x1 + x2) / 2, -0.02, (z1 + z2) / 2); m.receiveShadow = true; W.group.add(m); W.surfaces.push({ x1, z1, x2, z2, y: -0.02, lvl: 1 }); };
+  const ext = (x1, z1, x2, z2) => { const pg = new THREE.PlaneGeometry(x2 - x1, z2 - z1); const uv = pg.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (x2 - x1) / 3, uv.getY(i) * (z2 - z1) / 3); const m = new THREE.Mesh(pg, mat.grass); m.rotation.x = -Math.PI / 2; m.position.set((x1 + x2) / 2, -0.02, (z1 + z2) / 2); m.receiveShadow = true; W.group.add(m); W.surfaces.push({ x1, z1, x2, z2, y: -0.02, lvl: 1 }); };
   ext(-8, -8, 34, 0); ext(-8, 16, 34, 48); ext(-8, 0, 0, 16); ext(26, 0, 34, 16);
 
   /* ===== MUROS ===== */
@@ -174,7 +174,32 @@ export function buildHouse(W, rng) {
   add('cepillo', 0.45, U + 1.1, 11.2, 'Tomar el cepillo', 1.7);
   add('pala', 6, 0.5, 21, 'Tomar la pala', 1.7);
   for (let i = 0; i < 6; i++) { const [x, y, z] = [[5, 0.9, 9], [20, 0.9, 9], [12, B + 0.9, 13], [3, U + .9, 9], [22, U + .9, 9], [14, 0.9, 40]][i]; W.item('pila' + i, x, y, z, 0x33ff99, 'box', 0.14); add('pila' + i, x, y + .1, z, 'Tomar pilas', 1.6); }
+  /* ====================== AMBIENTACIÓN ====================== */
+  // ventanas (vidrio azulado: se iluminan con los relámpagos)
+  [[1, 1.5, 0, 'x', 1], [1, 18.3, 0, 'x', 1], [1, 23.7, 0, 'x', 1], [1, 0, 3, 'z', 1], [1, 0, 11.4, 'z', 1], [1, 26, 6.1, 'z', -1], [1, 26, 13, 'z', -1], [1, 5, 16, 'x', -1], [1, 24.5, 16, 'x', -1],
+   [2, 2, 0, 'x', 1], [2, 10, 0, 'x', 1], [2, 0, 5.8, 'z', 1], [2, 0, 12.5, 'z', 1], [2, 26, 3, 'z', -1], [2, 26, 13, 'z', -1], [2, 8.3, 16, 'x', -1], [2, 24, 16, 'x', -1], [3, 26, 13, 'z', -1, .8, .8, 1.3]]
+    .forEach(([l, x, z, ax, n, w, h, y0]) => W.window(l, x, z, ax, n, w, h, y0));
+  // lámpara de araña del vestíbulo
+  const chand = new THREE.Mesh(new THREE.TorusGeometry(.55, .03, 6, 18), mat.knob); chand.rotation.x = Math.PI / 2; chand.position.set(12, 2.55, 4); W.group.add(chand);
+  for (let i = 0; i < 3; i++) { const ch = new THREE.Mesh(new THREE.CylinderGeometry(.008, .008, .75, 3), mat.dark); const a = i / 3 * Math.PI * 2; ch.position.set(12 + Math.cos(a) * .27, 2.92, 4 + Math.sin(a) * .27); ch.rotation.z = Math.cos(a) * .35; ch.rotation.x = -Math.sin(a) * .35; W.group.add(ch); }
+  for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; W.flame(12 + Math.cos(a) * .55, 2.56, 4 + Math.sin(a) * .55, .8); }
+  // velas: capilla, ático, sótano, comedor
+  [[13, 1.0, 43.6], [15, 1.0, 43.6], [13.6, 1.0, 43.9], [14.4, 1.0, 43.9], [22, A + .35, 12.6], [21.7, A + .35, 12.1], [6.3, B + .8, 11.2], [20.2, .8, 4], [21.8, .8, 4.2], [24.6, .9, 6.6]].forEach(([x, y, z]) => W.flame(x, y, z, 1));
+  // alfombras
+  const rug = (x, y, z, w, d) => { const r = new THREE.Mesh(boxRug(w, d), mat.rug); r.position.set(x, y + .006, z); r.receiveShadow = true; W.group.add(r); };
+  rug(12, 0, 4.6, 3.2, 2.2); rug(4, 0, 4.6, 2.6, 2); rug(21, 0, 4, 5, 2.4); rug(2.6, U, 4.2, 2.2, 1.8); rug(12, U, 3, 2.4, 2.4); rug(10.5, U, 12.2, 2.4, 1.6);
+  // telarañas en esquinas (planos en diagonal)
+  const web = (x, y, z, ry, s = 1) => { const m = W.decal(x, y, z, ry, s, s, 'web', '', 0); m.material.opacity = .45; };
+  [[.55, 2.85, .55, Math.PI / 4], [25.45, 2.85, .55, -Math.PI / 4], [.55, 2.85, 9.45, Math.PI * .75], [8.45, B + 2.85, 10.55, -Math.PI / 4], [.55, B + 2.85, 15.45, Math.PI * .75], [25.45, U + 2.85, .55, -Math.PI / 4], [21.55, A + 2.85, 10.55, Math.PI / 4], [25.45, A + 2.85, 15.45, -Math.PI * .75], [12.55, U + 2.85, 15.45, -Math.PI * .75], [10.55, 2.85, 38.55, Math.PI / 4]]
+    .forEach(([x, y, z, r]) => web(x, y, z, r, 1.1));
+  // zarpazos y rastros que aparecen cuando Mishi se enoja
+  W.decal(7.88, 1.2, 6.2, -Math.PI / 2, 1, 1, 'scratch', '', 35); W.decal(16.12, 1.0, 2.5, Math.PI / 2, 1, 1, 'scratch', '', 50);
+  W.decal(13, 1.1, 9.88, Math.PI, 1, 1, 'scratch', '', 65); W.decal(8.12, U + 1.1, 5.5, Math.PI / 2, 1, 1, 'scratch', '', 55); W.decal(20, U + 1.2, 9.88, Math.PI, 1.1, 1.1, 'scratch', '', 75);
+  W.floorDecal(12, 0, 6.5, .3, .9, 2.4, 'trail', 40); W.floorDecal(16.5, 0, 11.5, 0, .8, 2.2, 'trail', 60); W.floorDecal(11, U, 9, 1.57, .8, 2.6, 'trail', 70); W.floorDecal(5, B, 13, .8, .9, 2.2, 'trail', 50); W.floorDecal(23.5, A, 13, 0, .8, 1.8, 'trail', 85);
+
   W.buildNav();
+  W.finalize();
   return I;
 }
+function boxRug(w, d) { const g = new THREE.BoxGeometry(w, .012, d); const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 1.2, uv.getY(i) * d / 1.2); return g; }
 function WHk() { return 3.28; }
