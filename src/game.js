@@ -150,7 +150,7 @@ export class Game {
   hudSet(on) { $('hud').classList.toggle('hidden', !on); }
 
   /* ============ INPUT ============ */
-  lock() { if (!this.touchMode) this.canvas.requestPointerLock?.(); }
+  lock() { if (this.touchMode) return; try { const r = this.canvas.requestPointerLock?.(); r?.catch?.(() => { }); } catch (e) { } } // sin gesto del usuario el navegador lo rechaza: se reintenta al hacer clic
   bindInput() {
     addEventListener('keydown', (e) => {
       if (!this.running) return;

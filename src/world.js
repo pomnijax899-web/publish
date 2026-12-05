@@ -135,6 +135,37 @@ export function buildWorld(scene, quality = 1) {
     }
     return mask;
   };
+  /**
+   * Fusiona por material las mallas de un objeto que se mueve entero (un jarrón, un cajón, una puerta de vitrina),
+   * en el marco local de root: muchas menos llamadas de dibujo. No toca lo que cuelga de otro nodo dinámico
+   * (p. ej. el botín de un cajón) ni libera geometrías (los modelos clonados las comparten).
+   */
+  W.mergeLocal = (root) => {
+    root.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(root.matrixWorld).invert(), m4 = new THREE.Matrix4(), buckets = new Map();
+    const under = (o) => { for (let q = o.parent; q && q !== root; q = q.parent) if (q.userData.dynamic) return true; return false; };
+    root.traverse(o => {
+      if (o === root || !o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.dynamic || under(o)) return;
+      if (Array.isArray(o.material) || o.morphTargetInfluences || o.children.length || !o.geometry.attributes.position) return;
+      let b = buckets.get(o.material.uuid); if (!b) buckets.set(o.material.uuid, b = { m: o.material, list: [] });
+      b.list.push(o);
+    });
+    let saved = 0;
+    for (const { m, list } of buckets.values()) {
+      if (list.length < 2) continue;
+      const geos = list.map(o => { const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); g.morphAttributes = {}; g.clearGroups(); m4.multiplyMatrices(inv, o.matrixWorld); g.applyMatrix4(m4); return g; });
+      const names = Object.keys(geos[0].attributes).filter(n => geos.every(g => g.attributes[n] && g.attributes[n].itemSize === geos[0].attributes[n].itemSize && g.attributes[n].array.constructor === geos[0].attributes[n].array.constructor));
+      if (!names.includes('position') || !names.includes('normal')) { geos.forEach(g => g.dispose()); continue; }
+      for (const g of geos) for (const n of Object.keys(g.attributes)) if (!names.includes(n)) g.deleteAttribute(n);
+      const merged = mergeGeometries(geos, false); geos.forEach(g => g.dispose()); if (!merged) continue;
+      merged.computeBoundingSphere(); merged.computeBoundingBox();
+      const mesh = new THREE.Mesh(merged, m); mesh.castShadow = list.some(o => o.castShadow); mesh.receiveShadow = list.some(o => o.receiveShadow);
+      mesh.layers.mask = list[0].layers.mask; mesh.renderOrder = list[0].renderOrder; mesh.name = 'merged';
+      for (const o of list) o.parent.remove(o);
+      root.add(mesh); saved += list.length - 1;
+    }
+    return saved;
+  };
   W.finalize = () => {
     const buckets = new Map(), drop = [];
     W.group.updateMatrixWorld(true);

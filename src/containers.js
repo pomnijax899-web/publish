@@ -67,6 +67,7 @@ export function installContainers(W) {
   const apply = (p) => {
     if (p.kind === 'drawer') p.node.position.copy(p.base).addScaledVector(p.f, p.dist * p.k);
     else p.node.quaternion.setFromAxisAngle(p.axis, p.a0 + (p.a1 - p.a0) * p.k);
+    const lm = p.loot?.mesh; if (lm && !p.loot.taken) lm.visible = p.k > .002; // cerrado: el botín no se dibuja
   };
 
   /**
@@ -146,6 +147,7 @@ export function installContainers(W) {
       p.dur = kind === 'drawer' ? .5 : kind === 'lid' ? .75 : .6;
       for (const [re, story, flag] of o.story || []) if (re.test(P.name)) { p.story = story; p.flag = flag || story; p.noLoot = true; }
       apply(p);
+      C.merged = (C.merged || 0) + W.mergeLocal(p.node); // una llamada de dibujo por material en cada cajón o puerta
       C.parts.push(p); out.push(p);
     }
     g.updateMatrixWorld(true);
@@ -206,7 +208,7 @@ export function installContainers(W) {
       if (type === 'susto') loot.sub = ['rata', 'muneca', 'susurro'][Math.floor(rng() * 3)];
       const mk = MESH[type === 'susto' ? loot.sub : type]; if (!mk) return;
       const m = mk(); fit(m, p.slot, p.f);
-      m.position.copy(p.lp); m.userData.dynamic = true; m.traverse(c => { c.castShadow = false; });
+      m.position.copy(p.lp); m.userData.dynamic = true; m.traverse(c => { c.castShadow = false; }); m.visible = p.k > .002;
       p.lootParent.add(m); loot.mesh = m;
       if (type !== 'susto') D.glint(m);
     });

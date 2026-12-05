@@ -129,6 +129,7 @@ export function createPhysics(game) {
 
   for (const def of W.phys || []) {
     const g = def.g, K = KINDS[def.kind]; if (!g || !K) continue;
+    PH.merged = (PH.merged || 0) + W.mergeLocal(g);
     const box = localBox(g); if (box.isEmpty()) continue;
     const size = box.getSize(new V()), off = box.getCenter(new V());
     const he = new CANNON.Vec3(size.x / 2 * .96, size.y / 2 * .97, size.z / 2 * .96);
@@ -141,6 +142,8 @@ export function createPhysics(game) {
     const maxD = Math.max(size.x, size.y, size.z);
     const it = { i: PH.items.length, g, body, kind: def.kind, K, off, size, held: -1, broken: false, sndT: 0, layer: -1, thrown: false, grab: !K.push && maxD <= .7 && kg <= 4, maxD, home: c.clone(), homeQ: body.quaternion.clone() };
     body.it = it; PH.items.push(it);
+    // los objetos pequeños solo proyectan sombra de la linterna en calidad Alta
+    if (maxD < .45 && (game.quality ?? 1) < 2) g.traverse(o => { if (o.isMesh) o.castShadow = false; });
   }
 
   /* apoyo inicial: nada debe empezar metido en un mueble (si no, salta al despertar) */
