@@ -47,6 +47,17 @@
   "portazo",
   "susto",
   "bombilla",
-  "pasos"
+  "pasos",
+  "bisagra",
+  "cajon_abre",
+  "cajon_cierra",
+  "tapa",
+  "rata",
+  "rompe_ceramica",
+  "rompe_vidrio",
+  "golpe_ceramica",
+  "silla_cae",
+  "lata",
+  "recoger"
  ]
 }
