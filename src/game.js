@@ -11,6 +11,7 @@ import { Assets } from './assets.js';
 import { makeIcons } from './items.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { NOTES } from './containers.js';
+import { createPhysics } from './physics.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -106,11 +107,12 @@ export class Game {
     this.pool = Array.from({ length: q ? 4 : 2 }, () => { const l = new THREE.PointLight(0xffc27a, 0, 15, 1.8); this.scene.add(l); return l; });
     this.cr = makeCreature(q); this.scene.add(this.cr.root);
     this.fx = createFx(this);
+    this.ph = createPhysics(this); this.phyT = 0;
     // estado
     this.S = { inv: new Set(), done: {}, F: {}, taken: new Set(), anger: 4, taskT: 0, said: 0, journal: [], read: new Set(), time: 0, throwables: 3, vendas: 0, transform: 0, endT: 0, pet: 0 };
     this.S.sackIdx = Math.floor(this.rng() * 3);
     this.W.S = this.S; // los muebles reaccionan al estado (cajones, caja fuerte, reliquias en el altar…)
-    this.P = { pos: new V3(12, 0, 3.2), vy: 0, yaw: 0, pitch: 0, crouch: 0, hp: 2, down: false, hidden: null, breath: 100, holding: false, flashOn: true, uv: false, bat: 100, bob: 0, stepD: 0, vel: new V3(), hurt: 0, shake: 0, revT: 0, stam: 100, tired: false, recoil: 0, jump: null, fov: 72, voice: myIdx % 2 };
+    this.P = { pos: new V3(12, 0, 3.2), vy: 0, yaw: 0, pitch: 0, crouch: 0, hp: 2, down: false, hidden: null, breath: 100, holding: false, flashOn: true, uv: false, bat: 100, bob: 0, stepD: 0, vel: new V3(), hurt: 0, shake: 0, revT: 0, stam: 100, tired: false, recoil: 0, jump: null, fov: 72, voice: myIdx % 2, charge: 0 };
     this.P.pos.y = 0; this.P.pos.z = 3.2;
     this.remote = new Map();
     this.players = players || [{ idx: 0, name: 'Tú', color: COLORS[0] }];
@@ -159,11 +161,11 @@ export class Game {
       if (e.code === 'KeyF' && !this.P.down) { this.P.flashOn = !this.P.flashOn; this.P.uv = false; this.audio.click(); }
       if (e.code === 'KeyU' && this.S.inv.has('linterna_uv')) { this.P.uv = !this.P.uv; this.P.flashOn = true; this.audio.click(); }
       if (e.code === 'KeyE') this.interact();
-      if (e.code === 'KeyQ') this.throwObj();
+      if (e.code === 'KeyQ' && !e.repeat) this.qDown();
       if (e.code === 'KeyH') this.useBandage();
       if (e.code === 'Space') e.preventDefault();
     });
-    addEventListener('keyup', (e) => { this.keys[e.code] = false; if (e.code === 'KeyE') this.P.revT = 0; });
+    addEventListener('keyup', (e) => { this.keys[e.code] = false; if (e.code === 'KeyE' && this.P) this.P.revT = 0; if (e.code === 'KeyQ' && this.running) this.qUp(); });
     addEventListener('mousemove', (e) => { if (document.pointerLockElement === this.canvas && !this.paused) { this.look.dx += e.movementX; this.look.dy += e.movementY; } });
     this.canvas.addEventListener('click', () => { if (this.running && !this.paused && !this.modalOpen) this.lock(); });
     document.addEventListener('pointerlockchange', () => { if (this.running && !document.pointerLockElement && !this.modalOpen && !this.journalOpen && !this.ended && !this.touchMode) this.setPause(true); });
@@ -211,6 +213,9 @@ export class Game {
       case 'open': { const C = this.W.cont, p = C.parts[ev.id]; if (!p) break; C.set(ev.id, ev.v); if (ev.v && p.loot?.type === 'susto' && !p.loot.done) this.scare(p, local); break; }
       case 'loot': { const p = this.W.cont.parts[ev.id]; if (p?.loot) { p.loot.taken = true; if (p.loot.mesh) p.loot.mesh.visible = false; } break; }
       case 'hdoor': { const h = this.W.hides.find(x => x.id === ev.id); if (h) this.W.hideDoor(h, ev.m); break; }
+      case 'grab': this.ph?.grab(ev.id, ev.by); break;
+      case 'throw': this.ph?.release(ev.id, ev.p, ev.v, ev.w, ev.by); if (this.isHost || !this.net) this.sawThrow(ev); break;
+      case 'break': this.ph?.breakItem(ev.id, ev.p, ev.v); break;
     }
   }
   onNet(m) {
@@ -218,7 +223,8 @@ export class Game {
     if (m.t === 'p') { const r = this.remote.get(m.i); if (r) { r.tx = m.x; r.ty = m.y; r.tz = m.z; r.yaw = m.yaw; r.fl = m.fl; r.down = m.dn; r.hid = m.hid; r.crouch = m.cr; } }
     else if (m.t === 'ev') this.apply(m, false);
     else if (m.t === 'cat') { const K = this.K; K.net = m; this.S.anger = m.a; this.S.transform = m.tr; this.S.taskT = m.tt; }
-    else if (m.t === 'noise' && this.isHost) this.hear(m.x, m.z, m.l, m.v, true);
+    else if (m.t === 'noise' && this.isHost) this.hear(m.x, m.z, m.l, m.v, true, m.k);
+    else if (m.t === 'phy' && !this.isHost) this.ph?.applyNet(m.b);
     else if (m.t === 'anger' && this.isHost) this.S.anger = clamp(this.S.anger + m.v, 0, 100);
     else if (m.t === 'say') { this.speakCat(m.text, m.depth, m.key); }
     else if (m.t === 'hit') { if (m.idx === this.myIdx) this.hurt(m.dmg, m.src); }
@@ -240,9 +246,9 @@ export class Game {
   bsfx(k, p) { this.sfx(k, p); if (this.net && this.isHost) this.net.send({ t: 'sfx', k, x: p.x, y: p.y, z: p.z }); }
   addAnger(v) { if (this.isHost) this.S.anger = clamp(this.S.anger + v, 0, 100); else if (this.net) this.net.send({ t: 'anger', v }); }
   /** emitir ruido (v 0..1) en una posición */
-  noise(x, z, lvl, v, remote = false) {
-    if (!remote) { this.noiseLvl = Math.max(this.noiseLvl || 0, v); }
-    if (this.isHost || !this.net) this.hear(x, z, lvl, v, false); else this.net.send({ t: 'noise', x, z, l: lvl, v });
+  noise(x, z, lvl, v, remote = false, kind) {
+    if (!remote) { const d = kind ? Math.hypot(x - this.P.pos.x, z - this.P.pos.z) : 0; this.noiseLvl = Math.max(this.noiseLvl || 0, v * Math.max(0, 1 - d / 12)); }
+    if (this.isHost || !this.net) this.hear(x, z, lvl, v, false, kind); else this.net.send({ t: 'noise', x, z, l: lvl, v, k: kind });
   }
 
   /* ============ INTERACCIÓN ============ */
@@ -252,6 +258,8 @@ export class Game {
     const push = (it) => { const d = new V3(it.x - cp.x, it.y - cp.y, it.z - cp.z); const dist = d.length(); if (dist > (it.r || 1.9) || dist < 0.01) return; d.divideScalar(dist); const dot = d.dot(dir); if (dot < 0.55) return; out.push({ it, score: dot * 2 - dist * 0.15 + (it.bonus || 0) }); };
     // muebles que se abren y el botín de dentro
     const C = this.W.cont, L = this.level(), hv = this._hv || (this._hv = new V3());
+    // objetos sueltos que se pueden coger (con las manos libres)
+    if (this.ph && !this.ph.held) this.ph.near(cp, L, (it, p) => push({ id: 'phys:' + it.i, x: p.x, y: p.y, z: p.z, r: 1.85, text: 'Tomar ' + it.K.n, bonus: -.05 }));
     for (const p of C.parts) {
       if (p.lvl !== L || Math.abs(p.c.x - cp.x) > 2.6 || Math.abs(p.c.z - cp.z) > 2.6 || p.t < 1) continue;
       if (p.open && p.loot && !p.loot.taken && LOOT_TXT[p.loot.type]) { C.lootPos(p, hv); push({ id: 'loot:' + p.i, x: hv.x, y: hv.y, z: hv.z, r: 2.0, text: LOOT_TXT[p.loot.type], bonus: .3 }); }
@@ -293,8 +301,9 @@ export class Game {
   interact() {
     if (!this.running || this.paused || this.modalOpen || this.P.down) return;
     if (this.P.hidden) { this.leaveHide(); return; }
-    const it = this.interactT; if (!it) return;
+    const it = this.interactT; if (!it) { if (this.ph?.held) this.dropHeld(); return; }
     const id = it.id;
+    if (id.startsWith('phys:')) return this.grabItem(+id.slice(5));
     if (id.startsWith('door:')) return this.useDoor(this.W.doors[id.slice(5)]);
     if (id.startsWith('hide:')) return this.enterHide(this.W.hides.find(h => h.id === id.slice(5)));
     if (id.startsWith('rev:')) { this.P.revT = 0.001; this.P.revTarget = +id.slice(4); return; }
@@ -401,7 +410,7 @@ export class Game {
   }
   /* ----- esconderse ----- */
   enterHide(h) {
-    if (!h || h.occ.length >= 2) return; const P = this.P;
+    if (!h || h.occ.length >= 2) return; const P = this.P; if (this.ph?.held) this.dropHeld();
     P.hidden = h; P.pos.copy(h.inside); P.pos.y = h.y; P.yaw = h.yaw; P.pitch = 0; P.breath = 100;
     this.emit({ e: 'hide', id: h.id, idx: this.myIdx, on: true }); this.audio.creak(h.inside, .3, .5); this.noise(h.x, h.z, h.lvl, .25);
     $('hidev').style.display = 'block'; $('breath').style.display = 'block';
@@ -409,6 +418,55 @@ export class Game {
   leaveHide() {
     const P = this.P, h = P.hidden; if (!h) return; P.pos.copy(h.pos); P.pos.y = h.y; P.hidden = null;
     this.emit({ e: 'hide', id: h.id, idx: this.myIdx, on: false }); this.audio.creak(h.pos, .25, .5); $('hidev').style.display = 'none'; $('breath').style.display = 'none';
+  }
+  /* ----- objetos sueltos: coger, soltar, lanzar (Q: mantén para más fuerza) ----- */
+  grabItem(i) {
+    const it = this.ph?.items[i]; if (!it || this.ph.held || it.held >= 0) return;
+    this.emit({ e: 'grab', id: i, by: this.myIdx }); this.audio.grab?.(it.K.m);
+    this.say(this.touchMode ? `Llevas ${it.K.n}. Mantén 🎯 y suelta para lanzarlo; ✋ lo deja.` : `Llevas ${it.K.n}. [Q] lanzar (mantén para más fuerza) · [E] soltar.`, 'sys', 3200);
+  }
+  heldDir() { const d = new V3(); this.cam.getWorldDirection(d); return d; }
+  dropHeld() {
+    const it = this.ph?.held; if (!it) return; this.P.charge = 0;
+    const d = this.heldDir(), p = this.ph.spawnPoint(this.cam, d.clone().setY(Math.min(d.y, -.2)).normalize(), .5); p.y = Math.max(p.y - .25, this.P.pos.y + .25);
+    this.emit({ e: 'throw', id: it.i, by: this.myIdx, p: [p.x, p.y, p.z], v: [d.x * .6 + this.P.vel.x * .8, .3, d.z * .6 + this.P.vel.z * .8], w: [0, 0, 0] });
+  }
+  throwHeld(k) {
+    const it = this.ph?.held; if (!it) return; const P = this.P; P.charge = 0;
+    const d = this.heldDir(), sp = 5.5 + 8.5 * k, p = this.ph.spawnPoint(this.cam, d, .5);
+    const v = [d.x * sp + P.vel.x * .5, d.y * sp + 1.4 + 1.3 * k, d.z * sp + P.vel.z * .5];
+    const r = () => (Math.random() - .5) * (4 + 8 * k);
+    this.emit({ e: 'throw', id: it.i, by: this.myIdx, p: [p.x, p.y, p.z], v, w: [r(), r(), r()] });
+    this.audio.whoosh?.(k); P.recoil = .5 + k * .5; this.noise(P.pos.x, P.pos.z, this.level(), .12);
+  }
+  qDown() {
+    if (!this.running || this.paused || this.modalOpen || !this.P || this.P.down || this.P.hidden) return;
+    if (this.ph?.held) this.P.charge = .001; else this.throwObj();
+  }
+  qUp() { const P = this.P; if (P && P.charge > 0) { const k = Math.min(1, P.charge); P.charge = 0; if (this.ph?.held && !P.down && !P.hidden) this.throwHeld(k); } }
+  /** se carga el lanzamiento; si caes herido o te escondes, sueltas lo que llevas */
+  updateHold(dt) {
+    const P = this.P, it = this.ph?.held; if (!it) { P.charge = 0; return; }
+    if (P.charge > 0) P.charge = Math.min(1, P.charge + dt / .9);
+    if (P.down) this.dropHeld();
+  }
+  /** (anfitrión) Mishi ve quién le lanza cosas: eso sí la enoja */
+  sawThrow(ev) {
+    if (this.monster || Math.hypot(ev.v[0], ev.v[2]) < 3) return;
+    const K = this.K, pl = this.allPlayers().find(p => p.idx === ev.by); if (!pl) return;
+    const d = Math.hypot(pl.pos.x - K.pos.x, pl.pos.z - K.pos.z);
+    if (d < 9 && Math.abs(pl.pos.y - K.pos.y) < 1.6 && this.W.los(K.pos.x, K.pos.z, pl.pos.x, pl.pos.z, K.pos.y)) {
+      this.addAnger(2.5); K.lure = null; if (pl.local) this.say('Mishi te vio lanzarlo… y no le gustó.', 'sys', 2200);
+    }
+  }
+  /** lo que lleva un compañero se ve en su mano */
+  remoteHold(idx, it) {
+    const r = this.remote.get(idx); if (!r) return;
+    if (r.holdM) { r.av.remove(r.holdM); r.holdM = null; }
+    if (!it) return;
+    const c = it.g.clone(true); c.visible = true; c.quaternion.identity(); const s = Math.min(1, .32 / it.maxD); c.scale.setScalar(s);
+    c.position.set(-.3 - it.off.x * s, .95 - it.off.y * s + it.size.y * s * .5, -.32 - it.off.z * s); c.traverse(o => o.layers.set(0));
+    r.av.add(c); r.holdM = c;
   }
   throwObj() {
     if (this.S.throwables <= 0 || this.P.down || this.P.hidden || this.modalOpen) return; this.S.throwables--; this.updateInv();

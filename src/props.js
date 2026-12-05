@@ -21,6 +21,9 @@ export function buildHouse(W, rng, lootRng) {
   const O = (g, name, o) => { W.openable(g, name, o); return g; }; // mueble con puertas / cajones / tapas que se abren
   /** modelo real que se abre (mismo uso que R) */
   const RO = (name, x, y, z, rot = 0, s = 1, o = {}, oo = {}) => O(R(name, x, y, z, rot, s, o), name, oo);
+  /** objeto suelto con física (se cae, rueda, se empuja; los pequeños se cogen y se lanzan) */
+  const PHY = (g, kind, o = {}) => { if (g) { g.userData.dynamic = true; W.phys.push({ g, kind, ...o }); } return g; };
+  const RP = (kind, name, x, y, z, rot = 0, s = 1, o = {}) => PHY(R(name, x, y, z, rot, s, o), kind);
   const panel = (pts, axis, at, m, t = .1) => { // muro poligonal (bajo-escalera) en el plano x-y
     const s = new THREE.Shape(pts.map(([u, v]) => new THREE.Vector2(u, v))), g = new THREE.ExtrudeGeometry(s, { depth: t, bevelEnabled: false });
     const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), p.getY(i));
@@ -112,21 +115,22 @@ export function buildHouse(W, rng, lootRng) {
   /* ====================== PLANTA BAJA ====================== */
   // ---- VESTÍBULO ----
   D.roundTable(12, 0, 4.3, .55, .76); C(12, 0, 4.3, 1.0, .76, 1.0);
-  D.papers(W.group, 11.9, .76, 4.15, 1, 1); R('antique_ceramic_vase_01', 12.25, .76, 4.5, 0, .8);
+  D.papers(W.group, 11.9, .76, 4.15, 1, 1); RP('vase', 'antique_ceramic_vase_01', 12.25, .76, 4.5, 0, .8);
   add('nota_hall', 12, .9, 4.2, 'Leer la nota de la mesa');
   R('vintage_grandfather_clock_01', 8.34, 0, 1.4, H, 1, { col: true }); add('reloj', 8.8, 1.7, 1.4, 'Examinar el reloj');
   R('painted_wooden_bench', 14.6, 0, 7.62, PI, 1, { col: true });
   R('ClassicConsole_01', 14.45, 0, .42, 0, 1, { col: true }); R('ornate_mirror_01', 14.45, 1.25, .13, 0, 1.35);
-  D.candle(13.95, .95, .45, 1, 'stick'); D.candle(14.95, .95, .45, 1, 'stick');
+  D.candle(13.95, .95, .45, 1, 'stick'); D.candle(14.95, .95, .45, 1, 'stick'); RP('vase', 'ceramic_vase_03', 14.62, .95, .42, .4, 1);
+  RP('pot', 'planter_pot_clay', 10.55, 0, .45, 0, 1);
   D.painting(9.7, 1.9, .12, 0, 'lady'); D.painting(15.88, 1.9, 1.9, -H, 'sea'); D.painting(8.12, 1.9, 6.2, H, 'house');
   D.rug(12, 0, 4.4, 3.4, 2.4);
-  RO('GothicCommode_01', 15.6, 0, 2.2, -H, 1, { col: true }); D.candle(15.6, 1.212, 1.75, 1, 'stick'); R('antique_ceramic_vase_01', 15.62, 1.212, 2.6, 0, .55);
+  RO('GothicCommode_01', 15.6, 0, 2.2, -H, 1, { col: true }); D.candle(15.6, 1.212, 1.75, 1, 'stick'); RP('vase', 'antique_ceramic_vase_01', 15.62, 1.212, 2.6, 0, .55);
   W.decal(15.88, 1.45, 6.2, -H, 1.8, 1.3, 'blood', 'NO LA\nENOJES', 45);
   // ---- SALA ----
   D.fireplace(.12, 0, 5.5, H); C(.37, 0, 5.5, .5, 1.3, 1.95);
-  R('mantel_clock_01', .3, 1.255, 5.5, H); R('antique_ceramic_vase_01', .28, 1.255, 4.85, 0, .5); D.candle(.28, 1.255, 6.15, 1, 'stick');
+  RP('mclock', 'mantel_clock_01', .3, 1.255, 5.5, H); RP('vase', 'antique_ceramic_vase_01', .28, 1.255, 4.85, 0, .5); D.candle(.28, 1.255, 6.15, 1, 'stick');
   D.painting(.12, 2.05, 5.5, H, 'model');
-  R('ClassicConsole_01', .42, 0, 2.6, H, 1, { col: true }); R('horse_statue_01', .4, .95, 3.0, H); R('wooden_candlestick', .38, .95, 2.15);
+  R('ClassicConsole_01', .42, 0, 2.6, H, 1, { col: true }); RP('statue', 'horse_statue_01', .4, .95, 3.0, H); RP('candle', 'wooden_candlestick', .38, .95, 2.15);
   add('cajon_sala', .85, .95, 2.6, 'Abrir el cajón (código de 4 dígitos)');
   R('sofa_03', 3.55, 0, 5.4, -H, 1, { col: true, colH: .8 });
   R('gothic_coffee_table', 2.05, 0, 5.4, 0, .75, { col: true }); D.candle(2.25, .42, 5.65, .8, 'stick'); D.papers(W.group, 1.9, .42, 5.2, 2, 1);
@@ -134,21 +138,21 @@ export function buildHouse(W, rng, lootRng) {
   D.catBed(2.65, 0, 7.35);
   const rock1 = R('Rockingchair_01', 6.2, 0, 6.55, -2.2, 1, { dynamic: true }); C(6.2, 0, 6.55, .7, .9, .7);
   D.bookcase(4.2, 0, .12, 2.0, 2.25, .38, 0); C(4.2, 0, .31, 2.0, 2.25, .38);
-  R('side_table_tall_01', 2.65, 0, .35, 0, 1, { col: true }); R('antique_ceramic_vase_01', 2.65, .76, .35, 0, .8);
+  R('side_table_tall_01', 2.65, 0, .35, 0, 1, { col: true }); RP('vase', 'antique_ceramic_vase_01', 2.65, .76, .35, 0, .8); RP('vase', 'ceramic_vase_02', 5.75, 0, .42, 0, 1);
   D.painting(6.2, 1.85, 7.88, PI, 'cat');
-  RO('drawer_cabinet', 7.65, 0, 2.5, -H, 1, { col: true }); R('wooden_candlestick', 7.62, 1.88, 2.15, 0, .8);
+  RO('drawer_cabinet', 7.65, 0, 2.5, -H, 1, { col: true }); RP('candle', 'wooden_candlestick', 7.62, 1.88, 2.15, 0, .8);
   D.rug(2.3, 0, 5.4, 3.4, 2.4, H);
   W.hide('h_sala', 7.6, 1.0, 1, '-x', 1.0, 0.6);
   W.decal(7.88, 1.5, 6.3, -H, 1.6, 1.2, 'blood', 'ELLA TIENE\nHAMBRE', 70);
   // ---- COMEDOR ----
   D.table(21, 0, 4, 2.8, .78, 1.1, 0); C(21, 0, 4, 2.8, .78, 1.1);
-  for (const x of [20.1, 21, 21.9]) { R('dining_chair_02', x, 0, 3.2, 0); R('dining_chair_02', x, 0, 4.8, PI); C(x, 0, 3.2, .45, .9, .45); C(x, 0, 4.8, .45, .9, .45); R('carved_wooden_plate', x, .78, 3.68); R('carved_wooden_plate', x, .78, 4.32); }
-  R('WoodenChair_01', 22.95, 0, 4, -H); C(22.95, 0, 4, .66, 1.2, .69); R('dining_chair_02', 19.1, 0, 4, H); C(19.1, 0, 4, .55, .9, .45);
-  R('wine_bottles_01', 21.2, .78, 4.02, 0, .8); R('brass_pot_01', 22.05, .78, 4, 0, .7);
+  for (const x of [20.1, 21, 21.9]) { RP('chair', 'dining_chair_02', x, 0, 3.15, 0); RP('chair', 'dining_chair_02', x, 0, 4.85, PI); RP('plate', 'carved_wooden_plate', x, .78, 3.68); RP('plate', 'carved_wooden_plate', x, .78, 4.32); }
+  RP('chair', 'WoodenChair_01', 22.95, 0, 4, -H); RP('chair', 'dining_chair_02', 19.1, 0, 4, H);
+  RP('bottles', 'wine_bottles_01', 21.2, .78, 4.02, 0, .8); RP('pan', 'brass_pot_01', 22.05, .78, 4, 0, .7);
   D.candle(20.4, .78, 4, 1.1, 'stick'); D.candle(21.6, .78, 3.95, 1.1, 'stick');
   RO('vintage_cabinet_01', 25.55, 0, 3.6, -H, 1, { col: true });
   RO('GothicCabinet_01', 16.66, 0, 1.6, H, 1, { col: true });
-  R('side_table_tall_01', 25.6, 0, 7.55, 0, 1, { col: true }); D.candle(25.6, .76, 7.55, 1.2, 'stick');
+  R('side_table_tall_01', 25.6, 0, 7.55, 0, 1, { col: true }); D.candle(25.6, .76, 7.55, 1.2, 'stick'); RP('bvase', 'brass_vase_03', 25.55, 0, 6.6, 0, 1);
   D.painting(21, 2.1, .12, 0, 'portrait'); add('foto_comedor', 21, 2.2, 0.35, 'Examinar el retrato de familia', 2.6);
   D.painting(16.12, 1.9, 6.3, H, 'flowers');
   D.rug(21, 0, 4, 4.0, 2.6);
@@ -159,16 +163,16 @@ export function buildHouse(W, rng, lootRng) {
   // ---- COCINA ----
   D.counter(1.95, 0, 10.12, 3.65, 0, { sink: -.6 }); C(1.95, 0, 10.43, 3.65, .92, .62);
   D.plateRack(1.6, 1.35, 10.12, 1.4, 0);
-  RO('electric_stove', 5.55, 0, 10.45, 0, 1, { col: true }); R('pot_enamel_01', 5.5, .86, 10.42);
+  RO('electric_stove', 5.55, 0, 10.45, 0, 1, { col: true }); RP('pan', 'pot_enamel_01', 5.5, .86, 10.42);
   D.counter(7.35, 0, 10.12, 3.0, 0); C(7.35, 0, 10.43, 3.0, .92, .62);
-  R('vintage_electric_kettle', 6.35, .92, 10.42); RO('CheeseBox_01', 7.6, .92, 10.45); RO('medical_box', 3.2, .92, 10.42); D.jar(W.group, 8.25, .92, 10.4, 0xc87a30); D.jar(W.group, 8.5, .92, 10.38, 0x6a1018, .9);
+  RP('kettle', 'vintage_electric_kettle', 6.35, .92, 10.42); RO('CheeseBox_01', 7.6, .92, 10.45); RO('medical_box', 3.2, .92, 10.42); D.jar(W.group, 8.25, .92, 10.4, 0xc87a30); D.jar(W.group, 8.5, .92, 10.38, 0x6a1018, .9);
   D.fridge(8.88, 0, 12.0, -H); C(8.55, 0, 12, .66, 1.78, .76); add('nevera', 8.1, 1.2, 12, 'Abrir la nevera');
   RO('painted_wooden_cabinet', .43, 0, 12.8, H, 1, { col: true }, { story: [[/drawer_01$/, 'cajon_cocina']] });
-  R('metal_jug', .4, 1.18, 13.25, 0, .8); R('brass_pot_01', .45, 1.18, 12.4, 0, .75);
+  RP('jug', 'metal_jug', .4, 1.18, 13.25, 0, .8); RP('pan', 'brass_pot_01', .45, 1.18, 12.4, 0, .75);
   if (!R('wooden_table_02', 5.0, 0, 12.4, 0, 1, { col: true })) { D.table(5.0, 0, 12.4, 1.4, .78, .85, 0, { mat: M.oak }); C(5, 0, 12.4, 1.4, .78, .85); }
-  R('painted_wooden_chair_02', 3.95, 0, 12.4, H); R('painted_wooden_chair_02', 6.05, 0, 12.4, -H); C(3.95, 0, 12.4, .6, .9, .6); C(6.05, 0, 12.4, .6, .9, .6);
-  R('carved_wooden_plate', 4.75, .8, 12.4); R('vintage_oil_lamp', 5.3, .8, 12.3, 0, .5);
-  R('metal_jug', 8.55, 0, 13.1);
+  RP('chair', 'painted_wooden_chair_02', 3.95, 0, 12.4, H); RP('chair', 'painted_wooden_chair_02', 6.05, 0, 12.4, -H); RP('stool', 'painted_wooden_stool', 7.45, 0, 11.35, .3);
+  RP('plate', 'carved_wooden_plate', 4.75, .8, 12.4); RP('lamp', 'vintage_oil_lamp', 5.3, .8, 12.3, 0, .5); RP('bowl', 'wooden_bowl_02', 5.45, .8, 12.62, 0, 1);
+  RP('jug', 'metal_jug', 8.55, 0, 13.1);
   const bowls = D.bowls(2.0, 0, 11.15, 0);
   W.hide('h_coc', 0.4, 14.5, 1, '+x', 0.9, 0.6, 2.1, 'cupboard');
   W.decal(8.88, 1.4, 14, -Math.PI / 2, 1.6, 1.2, 'blood', 'DEJAME\nSALIR', 55);
@@ -184,27 +188,28 @@ export function buildHouse(W, rng, lootRng) {
   W.item('leche', 0, -50, 0);
   // ---- ESCALERA ----
   D.painting(14.4, 1.85, 10.12, 0, 'lady');
-  R('side_table_tall_01', 20.6, 0, 10.55, 0, 1, { col: true }); R('antique_ceramic_vase_01', 20.6, .76, 10.55, 0, .9);
+  R('side_table_tall_01', 20.6, 0, 10.55, 0, 1, { col: true }); RP('vase', 'antique_ceramic_vase_01', 20.6, .76, 10.55, 0, .9);
   R('painted_wooden_bench', 13.37, 0, 12.0, H, 1, { col: true });
   // ---- ESTUDIO ----
   D.desk(23.5, 0, 15.88, 1.5, .78, .72, PI); C(23.5, 0, 15.52, 1.5, .8, .72);
   D.bankerLamp(W.group, 24.0, .785, 15.6, PI); D.papers(W.group, 23.3, .785, 15.45, 3, 2); D.inkwell(W.group, 22.95, .785, 15.65);
-  R('magnifying_glass_01', 23.75, .785, 15.3, .4, .9);
+  RP('lens', 'magnifying_glass_01', 23.75, .785, 15.3, .4, .9);
   add('nota_estudio', 23.4, .95, 15.35, 'Leer los papeles del escritorio');
-  R('dining_chair_02', 23.5, 0, 14.75, 0); C(23.5, 0, 14.75, .45, .9, .5);
+  RP('chair', 'dining_chair_02', 23.5, 0, 14.75, 0); RP('bvase', 'brass_vase_03', 25.5, 0, 15.55, .5, .9);
   const safe = D.safe(25.88, 0, 14.5, -H); C(25.58, 0, 14.5, .6, .62, .6);
   add('caja_fuerte', 25.1, 0.8, 14.5, 'Abrir la caja fuerte (código de 4 dígitos)');
   D.bookcase(25.88, 0, 11.2, 1.6, 2.25, .38, -H); C(25.69, 0, 11.2, .38, 2.25, 1.6);
   R('ArmChair_01', 21.95, 0, 11.0, .785); C(21.95, 0, 11.0, .8, .9, .8);
-  RO('GothicCommode_01', 24.6, 0, 10.39, 0, 1, { col: true }); R('vintage_oil_lamp', 24.2, 1.212, 10.35, 0, .5);
+  RO('GothicCommode_01', 24.6, 0, 10.39, 0, 1, { col: true }); RP('lamp', 'vintage_oil_lamp', 24.2, 1.212, 10.35, 0, .5);
   D.rug(23.6, 0, 13.0, 2.6, 1.8);
   W.hide('h_est', 21.7, 15.5, 1, '+x', 0.9, 0.6);
   W.item('linterna_uv', 0, -50, 0);
 
   /* ====================== SÓTANO ====================== */
-  D.workbench(6, B, 10.12, 1.8, .9, .7, 0); C(6, B, 10.47, 1.8, .9, .7);
+  D.workbench(6, B, 10.12, 1.8, .9, .7, 0); C(6, B, 10.47, 1.8, .9, .7); RP('cans', 'russian_food_cans_01', 5.45, B + .9, 10.4, .3, 1); RP('can', 'can_rusted', 6.75, B + .9, 10.55, 0, 1);
+  RP('can', 'can_rusted', 4.9, B, 12.9, 1.2, 1); RP('pot', 'ceramic_pot', 8.45, B, 14.2, 0, 1);
   D.table(2.3, B, 10.5, 1.1, .76, .6, 0, { style: 'square', mat: W.pm('worn_planks', { color: 0x9a8268 }) }); C(2.3, B, 10.5, 1.1, .76, .6);
-  D.papers(W.group, 2.2, B + .76, 10.5, 2, 2); D.candle(2.7, B + .76, 10.4, 1, 'stick');
+  D.papers(W.group, 2.2, B + .76, 10.5, 2, 2); D.candle(2.7, B + .76, 10.4, 1, 'stick'); RP('cjug', 'jug_01', 1.95, B + .76, 10.62, .6, 1);
   add('diario_sotano', 2.3, B + 0.9, 10.55, 'Leer el diario');
   R('steel_frame_shelves_02', .45, B, 10.4, 0, 1, { col: true });
   RO('wine_barrel_01', .52, B, 11.65, H, 1, { col: true }); RO('wine_barrel_01', .52, B, 12.5, H + .5, 1, { col: true });
@@ -227,10 +232,10 @@ export function buildHouse(W, rng, lootRng) {
   // ---- DORMITORIO ----
   R('old_bed_frame', 1.12, U, 7.0, H, 1, { col: true, colH: .6 }); D.bedding(1.12, U + .42, 7.0, .86, 1.9, H);
   RO('painted_wooden_nightstand', .36, U, 6.0, H, 1, { col: true }); D.papers(W.group, .33, U + .616, 6.05, 1, 2); D.candle(.3, U + .616, 5.82, .9, 'stick');
-  RO('GothicCommode_01', .39, U, 3.0, H, 1, { col: true }); R('brass_candleholders', .4, U + 1.212, 3.3, H, .8);
+  RO('GothicCommode_01', .39, U, 3.0, H, 1, { col: true }); RP('brass', 'brass_candleholders', .4, U + 1.212, 3.3, H, .8);
   add('nota_dorm', 0.55, U + 0.8, 6.0, 'Leer la hoja del diario');
   RO('painted_wooden_cabinet', 4.6, U, .43, 0, 1, { col: true }); R('ornate_mirror_01', 4.6, U + 1.3, .13, 0, 1.3);
-  R('alarm_clock_01', 4.2, U + 1.18, .45, .3); R('antique_ceramic_vase_01', 5.0, U + 1.18, .42, 0, .6);
+  RP('clock', 'alarm_clock_01', 4.2, U + 1.18, .45, .3); RP('vase', 'antique_ceramic_vase_01', 5.0, U + 1.18, .42, 0, .6);
   R('Rockingchair_01', 6.6, U, 6.3, -2.3); C(6.6, U, 6.3, .7, .9, .7);
   D.painting(.12, U + 1.95, 3.0, H, 'flowers');
   D.rug(3.2, U, 4.2, 2.4, 1.8);
@@ -239,13 +244,13 @@ export function buildHouse(W, rng, lootRng) {
   R('old_bed_frame', 8.97, U, 6.7, H, .85, { col: true, colH: .5 }); D.bedding(8.97, U + .36, 6.7, .72, 1.6, H, { color: 0x4a5a7a });
   D.doll(W.group, 8.55, U + .53, 6.55, H, 1); D.doll(W.group, 8.6, U + .53, 6.9, H + .3, .85);
   const horse = D.rockingHorse(13.6, U, 5.6, -.7); C(13.6, U, 5.6, 1.0, .9, .5);
-  RO('treasure_chest', 14.4, U, .38, 0, 1, { col: true }, { story: [[/_lid$/, 'nota_nur', 'nur_chest']] }); R('horse_statue_01', 13.55, U, .4, .3);
-  RO('painted_wooden_nightstand', 8.36, U, 5.4, H, 1, { col: true }); R('vintage_oil_lamp', 8.38, U + .616, 5.3, 0, .45);
+  RO('treasure_chest', 14.4, U, .38, 0, 1, { col: true }, { story: [[/_lid$/, 'nota_nur', 'nur_chest']] }); RP('statue', 'horse_statue_01', 13.55, U, .4, .3);
+  RO('painted_wooden_nightstand', 8.36, U, 5.4, H, 1, { col: true }); RP('lamp', 'vintage_oil_lamp', 8.38, U + .616, 5.3, 0, .45);
   D.roundTable(11.8, U, 4.4, .38, .45, { mat: W.cm(0xe6dccb, { rough: .5 }) }); C(11.8, U, 4.4, .8, .5, .8);
   D.teaSet(W.group, 11.8, U + .45, 4.4);
   D.doll(W.group, 11.2, U, 4.4, H, .9); D.doll(W.group, 12.4, U, 4.4, -H, .9); D.doll(W.group, 11.8, U, 5.0, PI, .9);
-  D.blocks(W.group, 10.3, U, 2.8, 'MISHI'); R('rubber_duck_toy', 10.95, U, 3.25, -.6, .55);
-  R('painted_wooden_chair_02', 9.9, U, 1.1, .4, .72);
+  D.blocks(W.group, 10.3, U, 2.8, 'MISHI'); RP('duck', 'rubber_duck_toy', 10.95, U, 3.25, -.6, .55);
+  RP('chair', 'painted_wooden_chair_02', 9.9, U, 1.1, .4, .72);
   D.chalkboard(15.88, U + 1.75, 3.6, -H);
   D.rug(12, U, 3.4, 2.6, 2.6, 0, W.pm('fabric_pattern_07', { color: 0x5a6a8a }));
   W.hide('h_nur', 15.4, 6.0, 2, '-x', 1.0, 0.6);
@@ -257,20 +262,20 @@ export function buildHouse(W, rng, lootRng) {
   [0x2a8a35, 0xd4b82a, 0xb02020, 0x2050b0].forEach((c, i) => { const b = mesh(new THREE.BoxGeometry(.05, .3, .26), W.cm(c, { rough: .6 }), 20.72 + i * .062, U + 1.033 + .15, .43, puzzle); b.rotation.z = (i - 1.5) * .02; });
   add('libros', 20.8, U + 1.25, 0.85, 'Ordenar los libros de la estantería', 2.5);
   D.table(21.5, U, 5.0, 1.6, .76, .9, 0); C(21.5, U, 5, 1.6, .76, .9);
-  R('book_encyclopedia_set_01', 21.15, U + .76, 4.85, .3, .9); R('vintage_oil_lamp', 22.05, U + .76, 5.15, 0, .55); D.papers(W.group, 21.85, U + .76, 4.8, 2, 0);
-  R('dining_chair_02', 21.5, U, 5.75, PI); C(21.5, U, 5.75, .45, .9, .5);
+  RP('books', 'book_encyclopedia_set_01', 21.15, U + .76, 4.85, .3, .9); RP('lamp', 'vintage_oil_lamp', 22.05, U + .76, 5.15, 0, .55); D.papers(W.group, 21.85, U + .76, 4.8, 2, 0);
+  RP('chair', 'dining_chair_02', 21.5, U, 5.8, PI);
   R('ArmChair_01', 17.25, U, 5.55, 2.2); C(17.25, U, 5.55, .8, .9, .8);
   R('side_table_tall_01', 17.0, U, 6.7, 0, 1, { col: true }); D.candle(17.0, U + .76, 6.7, 1, 'stick');
   D.rug(21.5, U, 5.0, 4.2, 2.8);
   W.hide('h_lib', 25.4, 6.5, 2, '-x', 1.0, 0.6);
-  RO('drawer_cabinet', 25.65, U, 4.6, -H, 1, { col: true }); D.candle(25.62, U + 1.88, 4.3, 1, 'stick');
+  RO('drawer_cabinet', 25.65, U, 4.6, -H, 1, { col: true }); D.candle(25.62, U + 1.88, 4.3, 1, 'stick'); RP('vase', 'ceramic_vase_04', 25.62, U + 1.88, 4.95, 0, 1);
   W.item('reliq_luna', 0, -50, 0);
   W.decal(16.12, U + 1.4, 4, Math.PI / 2, 1.6, 1.2, 'blood', 'MIAU\nMIAU\nMIAU', 80);
   // ---- PASILLO ALTO ----
   D.rug(13, U, 9, 24, .9);
   D.painting(7.0, U + 1.85, 8.12, 0, 'model'); D.painting(16.0, U + 1.85, 8.12, 0, 'cat');
   // ---- BAÑO ----
-  D.bathtub(1.3, U, 15.35, 0); R('rubber_duck_toy', 1.85, U + .49, 15.3, -.8, .4);
+  D.bathtub(1.3, U, 15.35, 0); RP('duck', 'rubber_duck_toy', 1.85, U + .49, 15.3, -.8, .4);
   W.hide('h_baño', 1.3, 15.35, 2, '-z', 2.0, 0.8, 1.9, 'curtain');
   D.toilet(5.1, U, 15.88, PI); C(5.1, U, 15.5, .45, .45, .7);
   D.pedSink(.12, U, 11.3, H); C(.4, U, 11.3, .5, .9, .7);
@@ -281,22 +286,22 @@ export function buildHouse(W, rng, lootRng) {
   // ---- DORMITORIO PRINCIPAL ----
   R('GothicBed_01', 10.2, U, 14.86, PI, 1, { col: true, colH: .7 });
   RO('painted_wooden_nightstand', 8.6, U, 15.645, PI, 1, { col: true }, { story: [[/_drawer$/, 'mesita']] }); D.candle(8.45, U + .616, 15.7, 1, 'stick');
-  RO('painted_wooden_nightstand', 11.65, U, 15.645, PI, 1, { col: true }); R('alarm_clock_01', 11.5, U + .616, 15.7, PI + .3); R('vintage_oil_lamp', 11.8, U + .616, 15.72, 0, .5);
-  RO('vintage_wooden_drawer_01', 6.63, U, 12.6, H, 1, { col: true }); R('ornate_mirror_01', 6.13, U + 1.35, 12.6, H, 1.25); R('antique_ceramic_vase_01', 6.5, U + 1.09, 13.15, 0, .6);
-  R('painted_wooden_chair_02', 7.1, U, 14.6, H + .4); C(7.1, U, 14.6, .6, .9, .6);
+  RO('painted_wooden_nightstand', 11.65, U, 15.645, PI, 1, { col: true }); RP('clock', 'alarm_clock_01', 11.5, U + .616, 15.7, PI + .3); RP('lamp', 'vintage_oil_lamp', 11.8, U + .616, 15.72, 0, .5);
+  RO('vintage_wooden_drawer_01', 6.63, U, 12.6, H, 1, { col: true }); R('ornate_mirror_01', 6.13, U + 1.35, 12.6, H, 1.25); RP('vase', 'antique_ceramic_vase_01', 6.5, U + 1.09, 13.15, 0, .6); RP('vase', 'ceramic_vase_01', 12.55, U, 10.5, 0, 1);
+  RP('chair', 'painted_wooden_chair_02', 7.1, U, 14.6, H + .4);
   D.painting(12.1, U + 2.05, 15.88, PI, 'house');
   D.rug(10.2, U, 12.6, 2.6, 1.6);
   W.hide('h_mas', 12.5, 12.5, 2, '-x', 1.0, 0.6);
   // ---- ESCALERA ALTA ----
   D.painting(13.12, U + 1.85, 12.0, H, 'sea');
-  R('side_table_tall_01', 20.6, U, 10.5, 0, 1, { col: true }); R('antique_ceramic_vase_01', 20.6, U + .76, 10.5, 0, .9);
+  R('side_table_tall_01', 20.6, U, 10.5, 0, 1, { col: true }); RP('vase', 'antique_ceramic_vase_01', 20.6, U + .76, 10.5, 0, .9);
   // ---- SALA DE COSTURA ----
   D.table(24.85, U, 10.48, 1.3, .76, .6, 0, { mat: M.oak }); C(24.85, U, 10.48, 1.3, .76, .6);
   D.sewingMachine(W.group, 24.85, U + .76, 10.45, 0);
-  R('painted_wooden_chair_02', 24.85, U, 11.25, PI); C(24.85, U, 11.25, .6, .9, .6);
+  RP('chair', 'painted_wooden_chair_02', 24.85, U, 11.3, PI);
   D.dressForm(21.75, U, 15.3, 2.4); C(21.75, U, 15.3, .5, 1.6, .5);
   R('spinning_wheel_01', 25.35, U, 15.2, -H + .3, 1, { col: true });
-  R('cardboard_box_01', 21.55, U, 10.6, .3);
+  RP('box', 'cardboard_box_01', 21.55, U, 10.6, .3);
   RO('painted_wooden_cabinet_02', 21.36, U, 13.0, H, 1, { col: true });
 
   /* ====================== ÁTICO ====================== */
@@ -308,8 +313,8 @@ export function buildHouse(W, rng, lootRng) {
   D.dressForm(21.7, A, 15.3, .5, { sheet: true }); C(21.7, A, 15.3, .5, 1.6, .5);
   D.sheet(25.3, A, 11.0, .85, .95, .75, .1); C(25.3, A, 11.0, .9, 1.0, .8);
   const rock2 = R('Rockingchair_01', 25.15, A, 13.3, -H, 1, { dynamic: true }); C(25.15, A, 13.3, .8, .9, .7);
-  R('cardboard_box_01', 21.5, A, 10.55, .3); R('cardboard_box_01', 21.55, A + .34, 10.5, -.2, .9); C(21.5, A, 10.55, .55, .7, .55);
-  R('Lantern_01', 22.55, A, 15.55, .4, 1.2);
+  RP('box', 'cardboard_box_01', 21.5, A, 10.55, .3); RP('box', 'cardboard_box_01', 21.55, A + .345, 10.5, -.2, .9);
+  RP('lantern', 'Lantern_01', 22.55, A, 15.55, .4, 1.2);
   W.item('pelota', 0, -50, 0); W.item('reliq_hogar', 0, -50, 0);
   W.decal(21.12, A + 1.6, 11.7, Math.PI / 2, 1.6, 1.2, 'blood', 'ESTÁ AQUÍ', 85);
 

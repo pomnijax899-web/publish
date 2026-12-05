@@ -20,7 +20,7 @@ export function roomAt(lvl, x, z) { for (const r of ROOMS) if (r[0] === lvl && x
 
 /** quality: 0 baja (Lambert, solo color) · 1 media (PBR 512) · 2 alta (PBR 1024) */
 export function buildWorld(scene, quality = 1) {
-  const W = { colliders: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group(), quality, anim: [], hooks: [] };
+  const W = { colliders: [], dynCols: [], phys: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group(), quality, anim: [], hooks: [] };
   scene.add(W.group);
   const pbr = quality >= 1;
 
@@ -115,6 +115,7 @@ export function buildWorld(scene, quality = 1) {
   /** zona de una posición: piso 0-3 (el techo pertenece al piso de abajo) u 'o' (exterior, tejado) */
   W.cellOf = (v) => (v.x < -.6 || v.x > 26.6 || v.z < -.6 || v.z > 16.6 || v.y > Y[3] + 3.2) ? 'o' : v.y < -.1 ? '0' : v.y < 3.5 ? '1' : v.y < 7.1 ? '2' : '3';
   const LAYER = (c) => c === 'o' ? 5 : 1 + (+c);
+  W.layerAt = (v) => LAYER(W.cellOf(v));
   /**
    * Oculta (por capas de cámara) lo que no puede verse desde donde está el jugador: su piso, el contiguo solo cerca de la escalera
    * o trampilla que los une, y el exterior desde las plantas con ventanas. Fuera de la casa se ve todo. Devuelve la máscara de capas.
@@ -390,6 +391,17 @@ export function buildWorld(scene, quality = 1) {
           if (m === l) p.x = c.x1 - r; else if (m === rr) p.x = c.x2 + r; else if (m === t) p.z = c.z1 - r; else p.z = c.z2 + r;
         }
       }
+    }
+    // sillas y cajas con física: caja orientada que se mueve
+    for (const c of W.dynCols) {
+      if (!c.on || feet + 0.35 >= c.y1 || feet + h <= c.y0 || Math.abs(p.x - c.x) > 2 || Math.abs(p.z - c.z) > 2) continue;
+      const rx = p.x - c.x, rz = p.z - c.z, lx = rx * c.c - rz * c.s, lz = rx * c.s + rz * c.c; // al marco de la caja
+      const nx = Math.max(-c.hx, Math.min(lx, c.hx)), nz = Math.max(-c.hz, Math.min(lz, c.hz));
+      let dx = lx - nx, dz = lz - nz; const d2 = dx * dx + dz * dz;
+      if (d2 >= r * r) continue;
+      if (d2 > 1e-8) { const d = Math.sqrt(d2), k = (r - d) / d; dx *= k; dz *= k; }
+      else { const ex = c.hx - Math.abs(lx), ez = c.hz - Math.abs(lz); if (ex < ez) dx = Math.sign(lx || 1) * (ex + r); else dz = Math.sign(lz || 1) * (ez + r); }
+      p.x += dx * c.c + dz * c.s; p.z += -dx * c.s + dz * c.c; // de vuelta al mundo
     }
   };
   /** línea de visión 2D contra muros/puertas cerradas (se ignoran muebles bajos) */

@@ -112,6 +112,7 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
 #tUV{right:calc(200px + var(--sr));bottom:calc(58px + var(--sb))}
 #tThrow{right:calc(118px + var(--sr));bottom:calc(178px + var(--sb))}
 #tBreath{right:calc(128px + var(--sr));bottom:calc(20px + var(--sb))}
+#tThrow.held{border-color:#ffd27a;color:#ffd27a;box-shadow:0 0 calc(4px + 18px * var(--chg,0)) rgba(255,190,90,calc(.25 + .6 * var(--chg,0)))}
 #tBand{right:calc(196px + var(--sr));bottom:calc(146px + var(--sb));color:#ffb0a0;border-color:#c66}
 #tTop{position:absolute;top:max(8px,env(safe-area-inset-top));right:calc(10px + var(--sr));display:flex;gap:8px}
 .tb.sm{position:static;width:42px;height:42px}
@@ -178,7 +179,7 @@ body.touch .keys{grid-template-columns:repeat(3,58px)}
   <div class="panel"><h3>Ajustes</h3>
   <p><label>Volumen <input type="range" id="sVol" min="0" max="1" step=".05" value=".9"></label></p>
   <p><label>Sensibilidad <input type="range" id="sSens" min=".3" max="2.5" step=".1" value="1"></label></p>
-  <p><label>Calidad <select id="sQual"><option value="0">Baja (móviles, máxima fluidez)</option><option value="1" selected>Media</option><option value="2">Alta (sombras y relieve)</option></select></label></p>
+  <p><label>Calidad <select id="sQual"><option value="0">Baja (móviles, máxima fluidez)</option><option value="1" selected>Media</option><option value="2">Alta (sombras y relieve)</option></select></label><br><small id="qAuto" style="opacity:.6"></small></p>
   <p><label><input type="checkbox" id="sDyn" checked> Resolución dinámica (mantiene ~60 fps)</label></p>
   <p><label><input type="checkbox" id="sVib" checked> Vibración (móvil)</label></p>
   <p><label><input type="checkbox" id="sFps"> Mostrar fps</label></p>

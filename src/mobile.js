@@ -29,6 +29,21 @@ export function toggleFullscreen(force) {
   } else if (force === undefined && on) (d.exitFullscreen || d.webkitExitFullscreen)?.call(d);
 }
 
+/**
+ * Nivel de la GPU del móvil por su nombre (WEBGL_debug_renderer_info):
+ * 2 = Alta (Adreno 730+, Mali-G710+/Immortalis, Xclipse, Apple), 1 = Media (Adreno 640–72x, Mali-G57…G6xx), 0 = Baja.
+ */
+export function gpuTier(R) {
+  let name = window.__gpuName || '';
+  if (!name) try { const gl = R.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); name = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)); } catch (e) { }
+  const s = name.toLowerCase(); let tier = 0;
+  const ad = /adreno\D*(\d{3})/.exec(s), ma = /mali-?\s?g(\d{2,3})/.exec(s);
+  if (/immortalis|xclipse|apple|maleoon/.test(s)) tier = 2;
+  else if (ad) { const n = +ad[1]; tier = n >= 730 ? 2 : n >= 640 ? 1 : 0; }
+  else if (ma) { const n = +ma[1]; tier = n >= 710 ? 2 : n >= 57 ? 1 : 0; }
+  return { name, tier };
+}
+
 export class Mobile {
   constructor(game) {
     this.g = game; game.touchMode = false;
@@ -64,7 +79,7 @@ export class Mobile {
     this.bCrouch = btn('tCrouch', () => { this.crouch = !this.crouch; g.keys.KeyC = this.crouch; if (this.crouch) this.run = false; });
     this.bLight = btn('tLight', () => { if (!g.P || g.P.down) return; g.P.flashOn = !(g.P.flashOn && !g.P.uv); g.P.uv = false; g.audio.click(); });
     this.bUV = btn('tUV', () => { if (!g.P) return; g.P.uv = !g.P.uv; g.P.flashOn = true; g.audio.click(); });
-    this.bThrow = btn('tThrow', () => g.throwObj()); this.bThrowN = this.bThrow.querySelector('em');
+    this.bThrow = btn('tThrow', () => g.qDown(), () => g.qUp()); this.bThrowN = this.bThrow.querySelector('em');
     this.bBand = btn('tBand', () => g.useBandage()); this.bBandN = this.bBand.querySelector('em');
     this.bRun = btn('tRun', () => { this.run = !this.run; if (this.run) { this.crouch = false; g.keys.KeyC = false; } });
     this.bBreath = btn('tBreath', () => { g.keys.Space = true; }, () => { g.keys.Space = false; });
@@ -129,7 +144,7 @@ export class Mobile {
     const P = g.P, c = this.cache || (this.cache = {});
     g.touch.run = this.run || this.push > .92;
     const set = (k, v, f) => { if (c[k] !== v) { c[k] = v; f(v); } };
-    const it = P.down ? '' : P.hidden ? 'Salir' : g.ritualHold ? 'Mantén' : g.interactT ? g.interactT.text : '';
+    const held = g.ph?.held, it = P.down ? '' : P.hidden ? 'Salir' : g.ritualHold ? 'Mantén' : g.interactT ? g.interactT.text : held ? 'Soltar' : '';
     set('it', it, (v) => { this.bIntL.textContent = v; this.bInt.classList.toggle('on', !!v); });
     set('hid', !!P.hidden, (v) => { this.bBreath.classList.toggle('hidden', !v); ['bCrouch', 'bThrow', 'bRun'].forEach(b => this[b].classList.toggle('hidden', v)); });
     set('uvHas', g.S.inv.has('linterna_uv'), (v) => this.bUV.classList.toggle('hidden', !v));
@@ -139,6 +154,7 @@ export class Mobile {
     set('run', g.touch.run, (v) => this.bRun.classList.toggle('on', v));
     set('tired', !!P.tired, (v) => this.bRun.classList.toggle('tired', v));
     set('band', P.hp < 2 && g.S.vendas > 0 && !P.hidden && !P.down ? g.S.vendas : 0, (v) => { this.bBand.classList.toggle('hidden', !v); this.bBandN.textContent = v; });
-    set('thr', g.S.throwables, (v) => { this.bThrowN.textContent = v; this.bThrow.classList.toggle('off', v <= 0); });
+    set('thr', held ? 'H' + held.i : g.S.throwables, (v) => { const h = typeof v === 'string'; this.bThrowN.textContent = h ? '' : v; this.bThrow.classList.toggle('off', !h && v <= 0); this.bThrow.classList.toggle('held', h); });
+    set('chg', held && P.charge > 0 ? Math.round(P.charge * 10) : 0, (v) => this.bThrow.style.setProperty('--chg', v / 10));
   }
 }

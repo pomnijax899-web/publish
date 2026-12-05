@@ -32,6 +32,11 @@ export function installLoop(Game) {
         if (this.ft > 1 / 52 && pr > .5) pr = Math.max(.5, pr - (this.ft > 1 / 35 ? .2 : .1)); else if (this.ft < 1 / 58.5 && pr < max) pr = Math.min(max, pr + .05);
         if (Math.abs(pr - this.pr) > .001) { this.pr = pr; this.R.setPixelRatio(pr); this.R.setSize(innerWidth, innerHeight, false); }
       }
+      // calidad automática: en los primeros 90 s, 10 s por debajo de 40 fps con la resolución al mínimo = baja un nivel
+      if (this.autoQ && this.S && this.S.time < 90 && !this.loading) {
+        if (this.pr <= .501 && this.ft > 1 / 40) this.aqBad = (this.aqBad || 0) + raw; else this.aqBad = Math.max(0, (this.aqBad || 0) - raw * .5);
+        if (this.aqBad > 10) { this.aqBad = 0; this.onLowFps?.(); }
+      }
     }
     if (!this.paused) {
       this.S.time += dt;
@@ -40,6 +45,7 @@ export function installLoop(Game) {
       if (this.isHost || !this.net) { this.updateHost(dt); this.poltergeist(dt); } else this.updateClientCat(dt);
       this.updateRemote(dt);
       this.W.updateDoors(dt);
+      this.updateHold(dt); this.ph?.update(dt);
       this.updateLights(dt);
       this.updateFx(dt);
       this.netTick(dt);
@@ -141,7 +147,8 @@ export function installLoop(Game) {
     this.audio.setListener(this.cam.position, p.yaw);
     // interacción
     if (!this.modalOpen) { this.interactT = p.hidden ? null : this.availIds(); }
-    this.prompt(p.down ? '<b>Estás herido</b> — espera a que un compañero te levante' : p.hidden ? '<b>[E]</b> salir · <b>[Espacio]</b> contener la respiración' : this.ritualHold ? 'Recitando el ritual… mantén <b>E</b>' : this.interactT ? `<b>[E]</b> ${this.interactT.text}` : '');
+    const hl = this.ph?.held, hint = hl ? (p.charge > 0 ? `Lanzando ${hl.K.n}… ${'▮'.repeat(1 + Math.floor(p.charge * 6))}` : `<b>[Q]</b> lanzar ${hl.K.n} (mantén = más fuerte) · <b>[E]</b> soltar`) : '';
+    this.prompt(p.down ? '<b>Estás herido</b> — espera a que un compañero te levante' : p.hidden ? '<b>[E]</b> salir · <b>[Espacio]</b> contener la respiración' : this.ritualHold ? 'Recitando el ritual… mantén <b>E</b>' : this.interactT ? `<b>[E]</b> ${this.interactT.text}` : hint);
     // revivir
     if (p.revT > 0 && k.KeyE && p.revTarget != null) { p.revT += dt; this.prompt(`Levantando… ${Math.round(p.revT / 2.5 * 100)}%`); if (p.revT >= 2.5) { this.emit({ e: 'revive', idx: p.revTarget }); if (this.net) this.net.send({ t: 'ev', e: 'revive', idx: p.revTarget }); p.revT = 0; } } else if (!k.KeyE) p.revT = 0;
     // ritual
@@ -182,6 +189,7 @@ export function installLoop(Game) {
     this.sendT -= dt; this.catT -= dt;
     const p = this.P;
     if (this.sendT <= 0) { this.sendT = 1 / 15; this.net.send({ t: 'p', i: this.myIdx, x: p.pos.x, y: p.pos.y, z: p.pos.z, yaw: p.yaw, fl: p.flashOn && p.bat > 0, dn: p.down, hid: !!p.hidden, cr: p.crouch, hb: p.holding }); }
+    this.phyT -= dt; if (this.isHost && this.phyT <= 0 && this.ph) { this.phyT = .1; const b = this.ph.netState(); if (b.length) this.net.send({ t: 'phy', b }); }
     if (this.isHost && this.catT <= 0) { this.catT = 1 / 12; const K = this.K; this.net.send({ t: 'cat', x: K.pos.x, y: K.pos.y, z: K.pos.z, yaw: K.yaw, a: this.S.anger, tr: this.S.transform, f: K.form, tt: this.S.taskT, sp: K.speed, md: K.mood, st: K.stun }); }
   };
   P.updateClientCat = function (dt) {
@@ -282,13 +290,25 @@ export function installLoop(Game) {
   };
 
   /* ================= LATIDO / IA (ANFITRIÓN) ================= */
-  P.hear = function (x, z, lvl, v, remote) {
+  P.hear = function (x, z, lvl, v, remote, kind) {
     const K = this.K, S = this.S; if (this.ended) return;
     const Lk = this.W.levelOfY(K.pos.y + .5); let dist = Math.hypot(K.pos.x - x, K.pos.z - z) + Math.abs(Lk - lvl) * 7;
     if (this.monster) {
-      const rad = v * 22 * this.D.hear;
+      const rad = v * 22 * this.D.hear * (kind === 'break' ? 1.4 : 1);
       if (dist < rad && K.state !== 'chase' && K.state !== 'transform') { K.state = 'investigate'; K.target = { x, z, L: lvl }; K.pathT = 0; K.path = []; K.invT = 0; }
-    } else if (v > .5 && dist < 14) this.addAnger((v - .4) * (this.phase >= 1 ? 6 : 4) * this.D.angerMul * .5);
+      return;
+    }
+    if (!kind) { if (v > .5 && dist < 14) this.addAnger((v - .4) * (this.phase >= 1 ? 6 : 4) * this.D.angerMul * .5); return; }
+    // objetos que caen o se rompen: señuelo. Solo la enoja si le cae encima (a menos de 2 m)
+    if (S.transform > 0) return;
+    if (dist < 2) { this.addAnger(kind === 'break' ? 4 : 2); this.bsfx('growl', K.pos); K.lure = null; return; }
+    if (v < .35 || dist > 18) return;
+    const now = S.time; K.lureLog = (K.lureLog || []).filter(t => now - t < 30);
+    const n = K.lureLog.length; if (n >= 4) return; // ya no se lo cree
+    K.lureLog.push(now);
+    const sniff = (4 + Math.random() * 4) / (1 + n * .7) * (kind === 'break' ? 1.3 : 1);
+    K.lure = { x, z, L: lvl, sniff, t: 0, until: now + 20 }; K.path = []; K.pathT = 0;
+    if (Math.random() < .5) this.bsfx('meow', K.pos);
   };
   P.catSay = function (text, depth, key) { this.speakCat(text, depth, key); if (this.net) this.net.send({ t: 'say', text, depth, key }); };
   P.speakCat = function (text, depth, key) { this.audio.speak(text, this.K.pos.clone().setY(this.K.pos.y + 1), depth, key); this.say(text, 'cat', 3800); };
@@ -354,6 +374,18 @@ export function installLoop(Game) {
     if (ph >= 1) { K.whisperT -= dt; if (K.whisperT <= 0) { K.whisperT = 14 + Math.random() * 14; this.bsfx('whisper', K.pos); if (S.anger >= 45) { K.flicker = .7; } } }
     K.voiceCd -= dt;
     if (S.anger >= 45 && K.voiceCd <= 0) { K.voiceCd = 20 + Math.random() * 20 - ph * 4; const i = Math.floor(Math.random() * CAT_LINES.length); this.catSay(CAT_LINES[i], clamp(.2 + (S.anger - 45) / 100, .2, .75), 'gen_' + i); }
+    // curiosa: va a ver qué hizo ruido, lo olfatea y se olvida de ti un rato
+    if (K.lure) {
+      const lu = K.lure, Lk = this.W.levelOfY(K.pos.y + .5), d = Math.hypot(K.pos.x - lu.x, K.pos.z - lu.z);
+      if (S.time > lu.until) K.lure = null;
+      else {
+        K.state = 'curious';
+        if (d > .9 || Lk !== lu.L) { this.moveTo(K, lu.x, lu.z, lu.L, ph >= 2 ? 2.2 : 2.6, dt, .5); if (!K.path.length && K.pathT > .3 && d > 1.5) { const fails = (lu.fail = (lu.fail || 0) + dt); if (fails > 2.5) K.lure = null; } }
+        else { K.speed = 0; lu.t += dt; K.yaw += Math.sin(S.time * 3) * dt * .8; if (lu.t >= lu.sniff) { K.lure = null; K.state = 'follow'; } }
+        return;
+      }
+    }
+    if (K.state === 'curious') K.state = 'follow';
     if (!near) { K.speed = 0; return; }
     const nl = this.W.levelOfY(near.pos.y + .5);
     if (ph === 0) { // sigue con cariño
@@ -439,6 +471,10 @@ export function installLoop(Game) {
     if (r < .7 && this.phase >= 1 && W.lamps.filter(l => l.broken).length < 4) { // una bombilla revienta (máx. 4 por partida)
       const ls = W.lamps.map((l, i) => ({ l, i })).filter(o => o.l.on && !o.l.broken && W.levelOfY(o.l.pos.y - 1) === L && dist(o.l.pos) < 10);
       if (ls.length > 1) { const o = ls[Math.floor(Math.random() * ls.length)]; this.emit({ e: 'bulb', i: o.i }); this.bsfx('bulb', o.l.pos); this.K.flicker = .6; return; }
+    }
+    if (r >= .4 && r < .62 && this.ph) { // algo se cae solo de una repisa cerca de ti
+      const its = this.ph.items.filter(it => !it.broken && it.held < 0 && it.grab && W.levelOfY(it.body.position.y + .1) === L && it.body.position.y - Y[L] > .5 && dist(it.body.position) > 2 && dist(it.body.position) < 8);
+      if (its.length) { const it = its[Math.floor(Math.random() * its.length)], p = it.body.position, d = new V3(tp.x - p.x, 0, tp.z - p.z).normalize(); this.ph.knock(it, d); return; }
     }
     // susurros o golpes justo detrás de ti
     const yaw = tgt.yaw || 0, back = new V3(tp.x + Math.sin(yaw) * 2.5, tp.y + 1.4, tp.z + Math.cos(yaw) * 2.5);

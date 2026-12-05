@@ -112,6 +112,55 @@ export class AudioEngine {
     const C = this.ctx, t = C.currentTime, g = this.out(pos, .3);
     for (let i = 0; i < 4; i++) { const o = C.createOscillator(), e = C.createGain(), t0 = t + i * .11 + Math.random() * .04; o.type = 'triangle'; o.frequency.setValueAtTime(2600 + Math.random() * 900, t0); o.frequency.exponentialRampToValueAtTime(3800 + Math.random() * 600, t0 + .05); o.frequency.exponentialRampToValueAtTime(2200, t0 + .09); o.connect(e); e.connect(g); this.env(e, t0, .006, .09, .22); o.start(t0); o.stop(t0 + .12); }
   }
+  /* ----- FÍSICAS: golpes, roturas, tomar y lanzar ----- */
+  /** Modos resonantes por material: [frecuencias, decaimiento s, filtro del ruido, nivel del ruido] */
+  _mat(m) {
+    return ({
+      ceramic: [[880, 2140, 3520, 5150], .16, 2600, .5], glass: [[2350, 3900, 5600, 7400], .22, 5200, .35],
+      metal: [[410, 1130, 1990, 3070, 4210], .9, 3000, .25], tin: [[720, 1810, 2950], .32, 3400, .6],
+      wood: [[190, 420, 880], .09, 900, .8], paper: [[120], .05, 450, 1], rubber: [[260], .07, 600, .6]
+    })[m] || [[300, 900], .1, 1200, .7];
+  }
+  /** Golpe de un objeto contra algo. vol 0..1 (según la velocidad); heavy = mueble/silla */
+  impact(mat, pos, vol = .5, heavy = false) {
+    if (!this.ctx) return; const C = this.ctx, t = C.currentTime;
+    // limita: como mucho 7 golpes cada 120 ms (una lluvia de fragmentos no satura)
+    this._imp = (this._imp || []).filter(x => t - x < .12); if (this._imp.length >= 7) return; this._imp.push(t);
+    const r = .9 + Math.random() * .2, v = Math.max(.05, Math.min(1, vol));
+    const clip = heavy && mat === 'wood' ? 'sfx/silla_cae' : mat === 'ceramic' ? 'sfx/golpe_ceramica' : mat === 'tin' ? 'sfx/lata' : mat === 'metal' && v > .4 ? 'sfx/lata' : null;
+    if (clip && this.play(clip, pos, { vol: (heavy ? .9 : .75) * (.35 + v * .75), rate: mat === 'metal' ? r * .72 : r, wet: .3, dur: heavy ? undefined : 1.4 })) return;
+    if (mat === 'rubber') { this.squeakToy(pos, v); return; }
+    const [modes, dec, nf, nl] = this._mat(mat), g = this.out(pos, .3), d = dec * (heavy ? 1.8 : 1) * (.7 + v * .5);
+    g.gain.value = .0001; this.env(g, t, .002, d + .05, (.12 + v * .5) * (heavy ? 1.4 : 1));
+    modes.forEach((f, i) => { const o = C.createOscillator(), e = C.createGain(); o.type = 'sine'; o.frequency.value = f * r * (heavy ? .55 : 1) * (1 + (Math.random() - .5) * .03); e.gain.value = 1 / (i + 1.4); o.connect(e); e.connect(g); o.start(t); o.stop(t + d * (1 - i * .12) + .1); });
+    const n = this.noise(), f = C.createBiquadFilter(), ng = C.createGain(); f.type = 'bandpass'; f.frequency.value = nf * (heavy ? .5 : 1); f.Q.value = .9; ng.gain.value = nl; n.connect(f); f.connect(ng); ng.connect(g); n.start(t, Math.random() * 2, .05 + (heavy ? .12 : 0));
+    if (heavy) this.thud(pos, .3 + v * .6);
+  }
+  /** patito de goma */
+  squeakToy(pos, v = .5) {
+    if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(pos, .2), o = C.createOscillator(), f = C.createBiquadFilter();
+    o.type = 'sawtooth'; o.frequency.setValueAtTime(1100, t); o.frequency.linearRampToValueAtTime(1500 + v * 500, t + .07); o.frequency.linearRampToValueAtTime(900, t + .22); f.type = 'bandpass'; f.frequency.value = 1800; f.Q.value = 3; o.connect(f); f.connect(g); this.env(g, t, .01, .22, .12 + v * .2); o.start(t); o.stop(t + .3);
+  }
+  /** Algo que se rompe en pedazos (cerámica o vidrio) */
+  shatter(mat, pos) {
+    if (!this.ctx) return; const C = this.ctx, t = C.currentTime, gl = mat === 'glass';
+    if (this.play(gl ? 'sfx/rompe_vidrio' : 'sfx/rompe_ceramica', pos, { vol: 1.1, rate: .94 + Math.random() * .12, wet: .45 })) return;
+    if (gl && this.play('sfx/bombilla', pos, { vol: 1.1, wet: .45 })) return;
+    const g = this.out(pos, .45), n = this.noise(), f = C.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = gl ? 3000 : 1500; n.connect(f); f.connect(g); this.env(g, t, .003, .5, .7); n.start(t, 0, .6);
+    this.impact(gl ? 'glass' : 'ceramic', pos, 1);
+    for (let i = 0; i < 9; i++) setTimeout(() => this.impact(gl ? 'glass' : 'ceramic', pos, .15 + Math.random() * .3), 40 + i * (30 + Math.random() * 50));
+  }
+  /** tomar un objeto con la mano */
+  grab(mat) {
+    if (!this.ctx) return; if (this.play('sfx/recoger', null, { vol: .7, rate: .95 + Math.random() * .1, wet: .1 })) return;
+    const C = this.ctx, t = C.currentTime, g = this.out(null, .1), n = this.noise(), f = C.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = .8; n.connect(f); f.connect(g); this.env(g, t, .01, .12, .18); n.start(t, Math.random(), .2);
+    setTimeout(() => this.impact(mat, null, .12), 60);
+  }
+  /** silbido del lanzamiento; k = fuerza 0..1 */
+  whoosh(k = .5) {
+    if (!this.ctx) return; const C = this.ctx, t = C.currentTime, g = this.out(null, .15), n = this.noise(), f = C.createBiquadFilter(), d = .22 + k * .18;
+    f.type = 'bandpass'; f.Q.value = 2.2; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(1400 + k * 1600, t + d * .45); f.frequency.exponentialRampToValueAtTime(500, t + d); n.connect(f); f.connect(g); this.env(g, t, d * .4, d * .6, .1 + k * .22); n.start(t, Math.random(), d + .1);
+  }
   /* ----- GRABACIONES (ElevenLabs) ----- */
   /** Carga en segundo plano todos los clips del manifiesto (voz/*, sfx/*). */
   loadAll() {
