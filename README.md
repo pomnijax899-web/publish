@@ -18,8 +18,18 @@ Cuida de **Mishi**, la gatita de una casa semi-abandonada. Cumple sus encargos a
 - **Audio real generado con ElevenLabs**: voz grave de Mishi (28 frases), gritos de dolor y de muerte de los personajes (hombre/mujer, se oyen en multijugador), rugidos, chillidos, maullidos, bufidos, truenos, lluvia, portazos… (la síntesis Web Audio queda como respaldo).
 - Dificultades: Fácil / Normal / Pesadilla / Locura. Dos finales: **apaciguar con el ritual** o **huir**.
 
+## Realismo (v3)
+- **Muebles y objetos reales escaneados/modelados** (Poly Haven, CC0): sillas, mesas, sofás, camas, armarios, cómodas, estanterías, cocina eléctrica, relojes de pie y de repisa, candelabros, lámparas de aceite, arañas de luces, baúl, rueca, espejos, marcos, jarrones… colocados habitación por habitación.
+- **Superficies PBR** (color + normal + rugosidad/AO): tarimas y parqué gastados, papel pintado, zócalos, piedra, ladrillo, tierra, tejas.
+- **Objetos de la historia detallados**: pilas cilíndricas con polo y etiqueta, botella de leche de vidrio, sacos de arpillera arrugados con cordel, cajón, caja fuerte, caja de música, libros, llaves, pala…
+- Cuadros al óleo pintados por código (la gata, la dama, el mar, la casa, flores) con pinceladas, barniz y craquelado.
+- Mano en primera persona con dedos articulados que rodean una linterna metálica con bisel cromado.
+- Tres niveles de recursos según la calidad: **Alta** (texturas 1K), **Media** (512) y **Baja/móviles** (256, mallas simplificadas). Pesa más que la v2 (~75 MB de recursos), a cambio de mucho más detalle.
+- Créditos de modelos y texturas en `public/CREDITOS.txt`. Para regenerarlos: `scripts/assets.mjs`.
+
 ## Rendimiento (objetivo 60 fps)
-- Geometría estática fusionada por material: de ~600 a ~35 llamadas de dibujo.
+- Geometría estática fusionada por material **y por planta**; la cámara solo dibuja la planta en la que estás (y la de al lado si estás junto a una escalera o la trampilla), con distancia de dibujo dinámica.
+- Puertas y objetos móviles "horneados" en pocas mallas; luces de lámpara elegidas por cercanía y línea de visión; sombras solo con la linterna encendida.
 - Perfiles de calidad: **Baja** (móviles: materiales Lambert, sin sombras, 2 luces), **Media**, **Alta** (sombras 1024, relieve, filtros).
 - **Resolución dinámica**: baja la resolución interna si no llega a ~60 fps y la sube cuando sobra.
 - Rejilla espacial para colisiones, HUD que solo se redibuja cuando cambia, grano de película por GPU.

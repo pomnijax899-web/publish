@@ -23,7 +23,11 @@ export function createFx(game) {
     const DN = q >= 2 ? 420 : 220, dp = new Float32Array(DN * 3);
     for (let i = 0; i < DN * 3; i++) dp[i] = (Math.random() - .5) * 8;
     const dg = new THREE.BufferGeometry(); dg.setAttribute('position', new THREE.BufferAttribute(dp, 3));
-    dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0xbfae94, size: .018, transparent: true, opacity: .55, depthWrite: false, sizeAttenuation: true }));
+    // mota redonda y difusa (sin textura, los puntos se ven como cuadrados duros)
+    const mc = document.createElement('canvas'); mc.width = mc.height = 32; const mx = mc.getContext('2d'), mg = mx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    mg.addColorStop(0, 'rgba(255,255,255,1)'); mg.addColorStop(.4, 'rgba(255,255,255,.45)'); mg.addColorStop(1, 'rgba(255,255,255,0)'); mx.fillStyle = mg; mx.fillRect(0, 0, 32, 32);
+    const mt = new THREE.CanvasTexture(mc);
+    dust = new THREE.Points(dg, new THREE.PointsMaterial({ color: 0xbfae94, map: mt, size: .02, transparent: true, opacity: .5, depthWrite: false, sizeAttenuation: true }));
     dust.frustumCulled = false; scene.add(dust);
   }
 
@@ -37,29 +41,90 @@ export function createFx(game) {
 
   /* ---------- mano + linterna (vista en primera persona) ---------- */
   // sombreado "horneado" en colores de vértice: la linterna (pegada a la cámara) no quema la mano
+  // Se dibuja al final de la lista transparente tras limpiar la profundidad: nunca atraviesa paredes
+  // y sus piezas se ocultan bien entre sí (dedos delante/detrás de la linterna).
   const vm = new THREE.Group(); cam.add(vm);
   const vmMats = [];
-  const L = (c) => { const m = new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, fog: false }); m.userData.base = new THREE.Color(c); vmMats.push(m); return m; };
-  const body = new THREE.Mesh(new THREE.CylinderGeometry(.022, .026, .2, 10), L(0x26262a, .15)); body.rotation.x = Math.PI / 2; vm.add(body);
-  const head = new THREE.Mesh(new THREE.CylinderGeometry(.036, .026, .06, 12), L(0x3a3a40, .2)); head.rotation.x = Math.PI / 2; head.position.z = -.12; vm.add(head);
-  const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff3d0, depthTest: false }); const lens = new THREE.Mesh(new THREE.CircleGeometry(.031, 14), lensMat); lens.position.z = -.151; lens.rotation.y = Math.PI; vm.add(lens);
-  const hand = new THREE.Group(); hand.position.set(.008, -.012, .03); vm.add(hand);
-  const skin = L(0xb08a70, .12);
-  const palm = new THREE.Mesh(new THREE.BoxGeometry(.07, .055, .09), skin); hand.add(palm);
-  for (let i = 0; i < 4; i++) { const f = new THREE.Mesh(new THREE.BoxGeometry(.016, .02, .05), skin); f.position.set(-.024 + i * .016, .03, -.03); f.rotation.x = -.9; hand.add(f); }
-  const thumb = new THREE.Mesh(new THREE.BoxGeometry(.018, .018, .055), skin); thumb.position.set(-.04, .02, -.03); thumb.rotation.y = .5; hand.add(thumb);
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(.05, .06, .25, 10), L(0x2a2620, .08)); sleeve.rotation.x = Math.PI / 2 - .25; sleeve.position.set(.02, -.04, .17); vm.add(sleeve);
+  const L = (c) => { const m = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, fog: false }); m.userData.base = new THREE.Color(c); vmMats.push(m); return m; };
+  const V3 = (x, y, z) => new THREE.Vector3(x, y, z), UPV = V3(0, 1, 0);
+  const metal = L(0x2a2c32), dark = L(0x18191c), chrome = L(0x8e9197), rubber = L(0x131313), skin = L(0xc29178), nail = L(0xd9ae9c), cloth = L(0x2b2722), cuffM = L(0x3a342c);
+  // cilindro a lo largo del eje de la linterna (-z = delante)
+  const cyl = (rF, rB, zF, zB, m, rs = 28) => { const me = new THREE.Mesh(new THREE.CylinderGeometry(rF, rB, zB - zF, rs), m); me.rotation.x = -Math.PI / 2; me.position.z = (zF + zB) / 2; vm.add(me); return me; };
+  // cápsula entre dos puntos (falanges, antebrazo)
+  const seg = (a, b, r, m, rb = r) => { const d = b.clone().sub(a), len = d.length(), g = new THREE.CapsuleGeometry(r, len, 5, 14);
+    if (rb !== r) { const P = g.attributes.position; for (let i = 0; i < P.count; i++) { const t = P.getY(i) / len + .5, s = 1 + (rb / r - 1) * Math.min(1, Math.max(0, t)); P.setX(i, P.getX(i) * s); P.setZ(i, P.getZ(i) * s); } g.computeVertexNormals(); }
+    const me = new THREE.Mesh(g, m); me.position.copy(a).add(b).multiplyScalar(.5); me.quaternion.setFromUnitVectors(UPV, d.normalize()); vm.add(me); return me; };
+  const blob = (p, r, m, sc = [1, 1, 1], rot = [0, 0, 0]) => { const me = new THREE.Mesh(new THREE.SphereGeometry(r, 20, 14), m); me.position.copy(p); me.scale.set(...sc); me.rotation.set(...rot); vm.add(me); return me; };
+  /* linterna metálica: tapa trasera, cuerpo con anillos de agarre, interruptor de goma, cabezal y bisel cromado */
+  cyl(.0262, .0262, .088, .113, metal); cyl(.0262, .0215, .113, .119, metal);
+  { const ring = new THREE.Mesh(new THREE.TorusGeometry(.0075, .0017, 8, 18), chrome); ring.position.set(0, -.006, .124); ring.rotation.y = Math.PI / 2; vm.add(ring); }
+  cyl(.0236, .0236, -.071, .088, metal);
+  for (const z of [-.064, -.057, .05, .057, .064, .071, .078]) cyl(.0247, .0247, z, z + .0035, dark, 24);
+  cyl(.0256, .0256, -.079, -.071, chrome);
+  cyl(.0348, .0256, -.137, -.079, metal, 32);
+  for (let i = 0; i < 10; i++) { const a = i / 10 * Math.PI * 2, f = new THREE.Mesh(new THREE.BoxGeometry(.0035, .004, .036), dark); f.position.set(Math.cos(a) * .0292, Math.sin(a) * .0292, -.105); f.rotation.z = a; f.rotation.x = Math.atan2(.0092, .058) * -1; vm.add(f); }
+  cyl(.0364, .0356, -.148, -.136, chrome, 36);
+  blob(V3(0, .0232, -.087), .0075, rubber, [1, .5, 1.35]);
+  const lensMat = new THREE.MeshBasicMaterial({ color: 0xfff3d0, transparent: true }); const lens = new THREE.Mesh(new THREE.CircleGeometry(.031, 24), lensMat); lens.position.z = -.1485; lens.rotation.y = Math.PI; vm.add(lens);
+  /* mano derecha en puño: palma a la derecha del cuerpo, dedos sobre el lomo y bajando por la izquierda, pulgar cruzado por fuera */
+  const pol = (a, r, z) => V3(Math.cos(a * Math.PI / 180) * r, Math.sin(a * Math.PI / 180) * r, z);
+  const fingers = [ // z, grosor, ángulos de articulaciones, radios
+    [-.034, .0094, [28, 98, 158, 204], [.037, .0338, .0335, .031]],
+    [-.0125, .0098, [30, 100, 160, 207], [.0375, .034, .0338, .0315]],
+    [.0085, .0093, [29, 97, 155, 199], [.037, .0336, .0334, .031]],
+    [.0285, .0082, [26, 90, 145, 186], [.0355, .0328, .0326, .0305]],
+  ];
+  for (const [z, r, A, R] of fingers) {
+    const J = A.map((a, i) => pol(a, R[i], z + (i ? 0 : z * .08)));
+    seg(J[0], J[1], r * 1.05, skin, r); seg(J[1], J[2], r * .98, skin, r * .93); seg(J[2], J[3], r * .92, skin, r * .82);
+    blob(J[0], r * 1.22, skin, [1.1, 1, 1]);                         // nudillo
+    const tip = J[3].clone().lerp(J[2], .32), out = tip.clone().setZ(0).normalize();
+    blob(tip.add(out.multiplyScalar(r * .78)), r * .62, nail, [1, .38, 1.15], [0, 0, Math.atan2(tip.y, tip.x) + Math.PI / 2]);
+  }
+  // dorso y palma (placa redondeada a la derecha) + eminencia tenar
+  blob(V3(.043, -.006, -.002), .05, skin, [.3, .82, 1.05], [0, 0, -.18]);
+  blob(V3(.03, -.036, -.032), .022, skin, [.85, .9, 1.1]);
+  // tendones del dorso: leves relieves hacia cada nudillo
+  for (const [z] of fingers) seg(V3(.0565, -.03, z * .5), pol(28, .045, z), .0042, skin);
+  // pulgar: base bajo la linterna, cruza por fuera sobre índice y corazón
+  const T = [V3(.026, -.04, -.04), V3(-.006, -.052, -.046), V3(-.042, -.036, -.04), V3(-.056, -.004, -.03)];
+  seg(T[0], T[1], .0125, skin, .0115); seg(T[1], T[2], .0112, skin, .0105); seg(T[2], T[3], .0102, skin, .0094);
+  { const tp = T[3].clone().lerp(T[2], .25); blob(tp.add(V3(-.0085, .002, 0)), .0068, nail, [.38, 1, 1.2]); }
+  // muñeca, antebrazo y manga con puño
+  seg(V3(.046, -.05, .004), V3(.07, -.1, .055), .0215, skin, .025);
+  seg(V3(.072, -.104, .06), V3(.12, -.22, .25), .045, cloth, .056);
+  { const c = seg(V3(.066, -.092, .05), V3(.075, -.112, .07), .049, cuffM); c.scale.set(1, .5, 1); }
   vm.traverse(o => { if (o.isMesh) { o.renderOrder = 1000; o.frustumCulled = false; } });
   {
-    vm.updateMatrixWorld(true); const inv = vm.matrixWorld.clone().invert(), rel = new THREE.Matrix4(), nm = new THREE.Matrix3(), n = new THREE.Vector3();
-    const Ld = new THREE.Vector3(-.5, .75, .45).normalize(), Lb = new THREE.Vector3(.6, -.2, -.7).normalize();
-    vm.traverse(o => {
-      if (!o.isMesh || !o.material.userData.base) return; const g = o.geometry, N = g.attributes.normal, cnt = N.count, col = new Float32Array(cnt * 3), c = o.material.userData.base;
-      rel.multiplyMatrices(inv, o.matrixWorld); nm.getNormalMatrix(rel);
-      for (let i = 0; i < cnt; i++) { n.fromBufferAttribute(N, i).applyMatrix3(nm).normalize(); const k = .22 + .6 * Math.max(0, n.dot(Ld)) + .25 * Math.max(0, n.dot(Lb)); col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k; }
-      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    });
+    vm.updateMatrixWorld(true); const inv = vm.matrixWorld.clone().invert(), rel = new THREE.Matrix4(), nm = new THREE.Matrix3(), n = new THREE.Vector3(), p = new THREE.Vector3();
+    const Ld = new THREE.Vector3(-.5, .75, .45).normalize(), Lb = new THREE.Vector3(.6, -.2, -.7).normalize(), Lr = new THREE.Vector3(-.2, .1, 1).normalize();
+    const parts = new Map();
+    for (const o of [...vm.children]) {
+      if (!o.isMesh || !o.material.userData.base) continue; let g = o.geometry; const c = o.material.userData.base, isSkin = o.material === skin || o.material === nail;
+      rel.multiplyMatrices(inv, o.matrixWorld); g = g.index ? g.toNonIndexed() : g.clone(); g.applyMatrix4(rel);
+      const N = g.attributes.normal, P = g.attributes.position, cnt = N.count, col = new Float32Array(cnt * 3);
+      for (let i = 0; i < cnt; i++) {
+        n.fromBufferAttribute(N, i).normalize(); p.fromBufferAttribute(P, i);
+        let k = .2 + .62 * Math.max(0, n.dot(Ld)) + .22 * Math.max(0, n.dot(Lb)) + .12 * Math.pow(1 - Math.abs(n.dot(Lr)), 3);
+        if (isSkin) { const ax = Math.hypot(p.x, p.y); if (ax < .036 && p.z > -.06 && p.z < .045) k *= .55 + .45 * Math.max(0, (ax - .024) / .012); } // oclusión junto al cuerpo
+        const warm = isSkin ? 1 + .12 * Math.max(0, -n.dot(Ld)) : 1; // sombras de la piel algo más rojizas
+        col[i * 3] = c.r * k * warm; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k / warm;
+      }
+      const list = parts.get(o.material) || parts.set(o.material, []).get(o.material); list.push([P.array, col]);
+      vm.remove(o); o.geometry.dispose();
+    }
+    for (const [m, list] of parts) { // una malla por material
+      let n3 = 0; for (const [a] of list) n3 += a.length; const pos = new Float32Array(n3), col = new Float32Array(n3); let off = 0;
+      for (const [a, c] of list) { pos.set(a, off); col.set(c, off); off += a.length; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      const me = new THREE.Mesh(g, m); me.renderOrder = 1000; me.frustumCulled = false; vm.add(me);
+    }
   }
+  { // limpia la profundidad justo antes de la mano (después de toda la escena, incluidos los transparentes)
+    const clr = new THREE.Mesh(new THREE.PlaneGeometry(.001, .001), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, depthTest: false }));
+    clr.renderOrder = 999; clr.frustumCulled = false; clr.position.z = -.2; clr.onBeforeRender = (r) => r.clearDepth(); vm.add(clr);
+  }
+  lens.renderOrder = 1001; fx.vm = vm;
   vm.scale.setScalar(.9);
   const base = new THREE.Vector3(.22, -.21, -.38); vm.position.copy(base);
   let swayX = 0, swayY = 0;

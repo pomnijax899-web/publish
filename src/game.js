@@ -7,6 +7,9 @@ import { createFx } from './fx.js';
 import { Mobile } from './mobile.js';
 import { mulberry32, clamp, nameSprite } from './util.js';
 import { COLORS } from './net.js';
+import { Assets } from './assets.js';
+import { makeIcons } from './items.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 
 const $ = (id) => document.getElementById(id);
 const V3 = THREE.Vector3;
@@ -62,15 +65,36 @@ export class Game {
   buzz(p) { if (this.settings.vibrate && navigator.vibrate) try { navigator.vibrate(p); } catch (e) { } }
 
   /* ============ INICIO ============ */
-  start(cfg) {
+  /** carga los modelos y texturas de la calidad elegida (pantalla de carga) y luego arranca la partida */
+  async start(cfg) {
     this.stop(true);
+    const tok = this._tok = {}, q = this.settings.quality;
+    this.loading = true; this.netQ = [];
+    $('menu').classList.add('hidden'); $('mp').classList.add('hidden'); $('end').classList.add('hidden');
+    const ld = $('loading'), bar = $('loadBar'), txt = $('loadTxt');
+    const tips = ['Abriendo la casa…', 'Encendiendo las velas…', 'Desempolvando los muebles…', 'Mishi te está esperando…'];
+    const prog = (p) => { bar.style.width = Math.round(p * 100) + '%'; txt.textContent = tips[Math.min(3, Math.floor(p * 4))] + ' ' + Math.round(p * 100) + '%'; };
+    if (!Assets.ready || Assets.tier !== ['lo', 'md', 'hi'][q]) { ld.classList.remove('hidden'); prog(Assets.progress || 0); Assets.listeners.add(prog); }
+    try { await Assets.load(q, this.R); } finally { Assets.listeners.delete(prog); }
+    if (this._tok !== tok) return; // se canceló (salió al menú)
+    txt.textContent = 'Construyendo la casa…'; bar.style.width = '100%';
+    await new Promise(r => setTimeout(r, 30)); // deja pintar el mensaje antes del trabajo pesado
+    if (this._tok !== tok) return;
+    this.build(cfg);
+    ld.classList.add('hidden'); this.loading = false;
+    const qd = this.netQ; this.netQ = []; for (const m of qd) this.onNet(m);
+  }
+  build(cfg) {
     const { seed, diff, myIdx, isHost, net, players } = cfg;
     this.net = net; this.isHost = isHost; this.myIdx = myIdx; this.D = DIFFS[diff]; this.diff = diff; this.multi = !!net;
     this.rng = mulberry32(seed); this.scene = new THREE.Scene();
     const q = this.quality = this.settings.quality;
     this.scene.background = new THREE.Color(0x020203); this.scene.fog = new THREE.FogExp2(0x030304, 0.085);
     this.amb = new THREE.AmbientLight(0x3a3f55, q ? 0.55 : 0.7); this.scene.add(this.amb); this.hemi = new THREE.HemisphereLight(0x303850, 0x120808, 0.3); this.scene.add(this.hemi);
+    // reflejos suaves para metales, vidrio y cerámica (calidad media/alta)
+    if (q >= 1) { if (!this.envTex) { const pm = new THREE.PMREMGenerator(this.R); this.envTex = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose(); } this.scene.environment = this.envTex; this.scene.environmentIntensity = .16; }
     this.W = buildWorld(this.scene, q); this.I = buildHouse(this.W, mulberry32(seed + 7));
+    try { this.icons = makeIcons(this.R, this.W, Object.keys(NAMES), this.envTex); } catch (e) { this.icons = {}; }
     this.scene.add(this.cam);
     // linterna (sombras solo en calidad media/alta)
     this.R.shadowMap.enabled = q >= 1;
@@ -82,6 +106,7 @@ export class Game {
     // estado
     this.S = { inv: new Set(), done: {}, F: {}, taken: new Set(), anger: 4, taskT: 0, said: 0, journal: [], read: new Set(), time: 0, throwables: 3, transform: 0, endT: 0, pet: 0 };
     this.S.sackIdx = Math.floor(this.rng() * 3);
+    this.W.S = this.S; // los muebles reaccionan al estado (cajones, caja fuerte, reliquias en el altar…)
     this.P = { pos: new V3(12, 0, 3.2), vy: 0, yaw: 0, pitch: 0, crouch: 0, hp: 2, down: false, hidden: null, breath: 100, holding: false, flashOn: true, uv: false, bat: 100, bob: 0, stepD: 0, vel: new V3(), hurt: 0, shake: 0, revT: 0, stam: 100, tired: false, recoil: 0, jump: null, fov: 72, voice: myIdx % 2 };
     this.P.pos.y = 0; this.P.pos.z = 3.2;
     this.remote = new Map();
@@ -103,8 +128,15 @@ export class Game {
     this.updateObjective(); window.__game = this;
   }
   stop(silent) {
+    this._tok = null; this.loading = false; $('loading').classList.add('hidden');
     this.running = false; this.audio.stopRain(); if (this.fx) { this.fx.dispose(); this.fx = null; }
-    if (this.scene) { this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material && !Array.isArray(o.material)) { o.material.map?.dispose(); o.material.dispose(); } }); }
+    // libera lo de esta partida; los modelos y texturas reales (userData.keep) se conservan para la siguiente
+    if (this.scene) {
+      const mats = new Set();
+      this.scene.traverse(o => { if (o.geometry && !o.geometry.userData.keep) o.geometry.dispose(); if (o.material) (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => mats.add(m)); });
+      for (const m of mats) { if (m.userData.keep) continue; for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap', 'metalnessMap', 'emissiveMap']) { const t = m[k]; if (t && !t.userData?.keep) t.dispose(); } m.dispose(); }
+      this.scene = null;
+    }
     this.mobile?.onStop();
     if (!silent) { this.hudSet(false); }
     if (document.pointerLockElement) document.exitPointerLock();
@@ -175,6 +207,7 @@ export class Game {
     }
   }
   onNet(m) {
+    if (this.loading || !this.S) { if (this.netQ) this.netQ.push(m); return; } // aún construyendo la casa
     if (m.t === 'p') { const r = this.remote.get(m.i); if (r) { r.tx = m.x; r.ty = m.y; r.tz = m.z; r.yaw = m.yaw; r.fl = m.fl; r.down = m.dn; r.hid = m.hid; r.crouch = m.cr; } }
     else if (m.t === 'ev') this.apply(m, false);
     else if (m.t === 'cat') { const K = this.K; K.net = m; this.S.anger = m.a; this.S.transform = m.tr; this.S.taskT = m.tt; }
@@ -306,7 +339,7 @@ export class Game {
     }
   }
   ladder() {
-    const P = this.P, up = this.level() !== 3; const to = up ? new V3(23.75, Y[3], 13.9) : new V3(23.75, Y[2], 12.6);
+    const P = this.P, up = this.level() !== 3; const to = up ? new V3(23.75, Y[3], 14.25) : new V3(23.75, Y[2], 12.45);
     P.pos.copy(to); this.audio.creak(to, .25, .6); this.noise(to.x, to.z, up ? 3 : 2, .35);
   }
   altar() {
@@ -396,7 +429,7 @@ export class Game {
   }
 
   /* ============ OBJETIVOS / HUD ============ */
-  updateInv() { $('inv').innerHTML = [...this.S.inv].filter(i => NAMES[i]).map(i => `<span>${NAMES[i]}</span>`).join('') + `<span>Objetos 🪨×${this.S.throwables}</span>`; }
+  updateInv() { const ic = this.icons || {}; $('inv').innerHTML = [...this.S.inv].filter(i => NAMES[i]).map(i => `<span>${ic[i] ? `<img src="${ic[i]}" alt="">` : ''}${NAMES[i]}</span>`).join('') + `<span>Objetos 🪨×${this.S.throwables}</span>`; }
   updateObjective() {
     const S = this.S, F = S.F, c = this.chapter(), t = this.activeTask(); let h = '';
     const H = {

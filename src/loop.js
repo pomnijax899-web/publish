@@ -108,7 +108,7 @@ export function installLoop(Game) {
     const fl = this.flash; const on = p.flashOn && !p.down && !p.hidden && (p.bat > 0 || !this.D.battery);
     if (this.D.battery && on) p.bat = Math.max(0, p.bat - dt * 0.42);
     const low = this.D.battery && p.bat < 18; const fk = low ? (Math.random() < .12 ? 0 : 1) : 1;
-    fl.intensity = on ? (p.uv ? 45 : 120) * fk : 0; fl.color.setHex(p.uv ? 0xb070ff : 0xfff0cc);
+    fl.intensity = on ? (p.uv ? 45 : 120) * fk : 0; this.R.shadowMap.autoUpdate = fl.intensity > 0; // con la linterna apagada no se recalcula su mapa de sombras (cientos de draw calls) fl.color.setHex(p.uv ? 0xb070ff : 0xfff0cc);
     this.bar('batBar', this.D.battery ? p.bat : 100, p.bat < 20 ? '#c33' : '#c9b26a');
     this.bar('stamBar', p.stam, p.tired ? '#c33' : '#7fa7c9');
     // la luz UV aturde al monstruo (2,5 s, recarga 25 s)
@@ -226,10 +226,14 @@ export function installLoop(Game) {
     const pp = this.P.pos;
     if (this.lampT <= 0) {
       this.lampT = 0.4;
-      const on = this.W.lamps.filter(l => l.on).map(l => ({ l, d: Math.hypot(l.pos.x - pp.x, l.pos.z - pp.z) + Math.abs(l.pos.y - (pp.y + 1.5)) * 3 })).sort((a, b) => a.d - b.d).slice(0, 4);
+      // las lámparas que el jugador ve (mismo piso, sin muro de por medio) tienen prioridad: así no se cuela luz a través de las paredes
+      const W = this.W, L = W.levelOfY(pp.y + .2), base = Y[L];
+      const on = W.lamps.filter(l => l.on).map(l => ({ l, d: Math.hypot(l.pos.x - pp.x, l.pos.z - pp.z) + Math.abs(l.pos.y - (pp.y + 1.5)) * 3 + (W.levelOfY(l.pos.y - 1) !== L ? 6 : W.los(l.pos.x, l.pos.z, pp.x, pp.z, base) ? 0 : 7) })).sort((a, b) => a.d - b.d).slice(0, 4);
       this.pool.forEach((pl, i) => { pl.userData.lamp = on[i]?.l || null; if (on[i]) pl.position.copy(on[i].l.pos); });
       for (const l of this.W.lamps) l.mesh.material.color.setHex(l.on ? 0xffd9a0 : 0x1a1410);
     }
+    const lm = this.W.cull(pp.x, pp.y, pp.z); if (this.cam.layers.mask !== lm) { this.cam.layers.mask = lm; if (this.flash) this.flash.shadow.camera.layers.mask = lm; }
+    const outF = pp.x < -.3 || pp.x > 26.3 || pp.z < -.3 || pp.z > 16.3, far = outF ? 55 : 30; if (Math.abs(this.cam.far - far) > .5) { this.cam.far = far; this.cam.updateProjectionMatrix(); } // más allá la niebla ya lo tapa todo
     const out = pp.z < -0.3 || pp.z > 16.3; this.amb.intensity = lerp(this.amb.intensity, out ? 1.5 : 0.55, Math.min(1, dt * 2)); this.scene.fog.density = lerp(this.scene.fog.density, out ? 0.05 : 0.085, Math.min(1, dt * 2));
     const flick = this.settings.reduce ? 0 : 1;
     const ph = this.phase, K = this.K;
