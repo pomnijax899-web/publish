@@ -1,51 +1,151 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { makeTex, boxGeo, paintTex } from './util.js';
+import { makeTex, paintTex } from './util.js';
+import { Assets } from './assets.js';
+import { createDecor } from './decor.js';
 
 export const Y = [-3.6, 0, 3.6, 7.2]; // sótano, planta baja, planta alta, ático
 export const WH = 3.3;
 const T = 0.2; // grosor muro
 const CELL = 0.5, NX0 = -8, NZ0 = -8, NXN = 84, NZN = 112;
 
-/** quality: 0 baja (Lambert, sin relieve) · 1 media · 2 alta (PBR + relieve) */
+/** habitaciones (para elegir papel tapiz, zócalo y suelo de cada cara de muro) */
+const ROOMS = [
+  [1, 0, 0, 8, 8, 'sala'], [1, 8, 0, 16, 8, 'hall'], [1, 16, 0, 26, 8, 'comedor'], [1, 0, 8, 26, 10, 'pasillo'], [1, 0, 10, 9, 16, 'cocina'], [1, 9, 10, 13, 16, 'despensa'], [1, 13, 10, 21, 16, 'escalera'], [1, 21, 10, 26, 16, 'estudio'],
+  [2, 0, 0, 8, 8, 'dormitorio'], [2, 8, 0, 16, 8, 'infantil'], [2, 16, 0, 26, 8, 'biblioteca'], [2, 0, 8, 26, 10, 'pasillo'], [2, 0, 10, 6, 16, 'baño'], [2, 6, 10, 13, 16, 'principal'], [2, 13, 10, 21, 16, 'escalera'], [2, 21, 10, 26, 16, 'costura'],
+  [0, 0, 10, 13, 16, 'sotano'], [3, 21, 10, 26, 16, 'atico'],
+];
+export function roomAt(lvl, x, z) { for (const r of ROOMS) if (r[0] === lvl && x >= r[1] && x <= r[3] && z >= r[2] && z <= r[4]) return r[5]; return null; }
+
+/** quality: 0 baja (Lambert, solo color) · 1 media (PBR 512) · 2 alta (PBR 1024) */
 export function buildWorld(scene, quality = 1) {
-  const W = { colliders: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group(), quality };
+  const W = { colliders: [], surfaces: [], ramps: [], doors: {}, hides: [], lamps: [], decals: [], portals: [], items: {}, group: new THREE.Group(), quality, anim: [], hooks: [] };
   scene.add(W.group);
+  const pbr = quality >= 1;
 
   /* ---------- materiales ---------- */
-  const tex = { wood: makeTex('wood'), paper: makeTex('paper'), plaster: makeTex('plaster'), stone: makeTex('stone'), grass: makeTex('grass'), stairs: makeTex('stairs'), fabric: makeTex('fabric'), metal: makeTex('metal') };
-  const pbr = quality >= 1;
-  const M = (map, o = {}) => {
-    const { metalness = 0.02, roughness = 0.92, bump = .02, ...rest } = o;
-    if (!pbr) return new THREE.MeshLambertMaterial({ map, ...rest });
-    const m = new THREE.MeshStandardMaterial({ map, roughness, metalness, ...rest });
-    if (quality >= 2 && map) { m.bumpMap = map; m.bumpScale = bump * 60; }
-    return m;
+  W.shared = new Set();
+  const cache = new Map();
+  const keep = (m) => { W.shared.add(m); return m; };
+  /** material de color liso (metal, cerámica, cera…) */
+  W.cm = (color, o = {}) => {
+    const k = 'c' + JSON.stringify([color, o]); if (cache.has(k)) return cache.get(k);
+    const { rough = .8, metal = 0, emissive, ei = 1, side = THREE.FrontSide, transparent = false, opacity = 1, env = 1 } = o;
+    const m = pbr ? new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, side, transparent, opacity, envMapIntensity: env, depthWrite: transparent ? false : true })
+      : new THREE.MeshLambertMaterial({ color: metal > .5 ? new THREE.Color(color).multiplyScalar(.75) : color, side, transparent, opacity, depthWrite: transparent ? false : true });
+    if (emissive) { m.emissive = new THREE.Color(emissive); m.emissiveIntensity = ei; }
+    cache.set(k, keep(m)); return m;
   };
+  /** material PBR con una textura real (Poly Haven). Las UV de la geometría van en metros. */
+  W.pm = (tex, o = {}) => {
+    const k = 'p' + tex + JSON.stringify(o); if (cache.has(k)) return cache.get(k);
+    const set = Assets.tex[tex];
+    if (!set || !set.map) return W.cm(o.color ?? 0x6b5a48, { rough: o.rough ?? .85, metal: o.metal ? 1 : 0 });
+    const rep = (o.scale || 1) / set.size;
+    const cl = (t) => { if (!t) return null; const c = t.clone(); c.repeat.set(rep, rep * (o.vscale || 1)); if (o.offset) c.offset.set(o.offset[0], o.offset[1]); return c; };
+    const { color = 0xffffff, rough = 1, metal = 0, side = THREE.FrontSide, ns = 1, env = 1 } = o;
+    let m;
+    if (!pbr) m = new THREE.MeshLambertMaterial({ map: cl(set.map), color, side });
+    else {
+      // matte: rugosidad fija (suelos de madera polvorientos; el mapa ARM de algunos los deja con brillo de recién encerado)
+      m = new THREE.MeshStandardMaterial({ map: cl(set.map), color, roughness: o.matte ?? rough, metalness: metal, side, envMapIntensity: env });
+      if (set.normalMap) { m.normalMap = cl(set.normalMap); m.normalScale.set(ns, ns); }
+      if (set.arm) { const a = cl(set.arm); if (o.matte == null) m.roughnessMap = a; m.aoMap = a; m.aoMapIntensity = .8; if (metal) m.metalnessMap = a; }
+    }
+    cache.set(k, keep(m)); return m;
+  };
+  /** papel tapiz damasco: la textura real envejecida + motivo damasco dibujado encima */
+  const damask = (tint, ink) => {
+    const k = 'damask' + ink; if (cache.has(k)) return cache.get(k);
+    const set = Assets.tex.decrepit_wallpaper, img = set?.map?.image;
+    if (!img) { const m = W.cm(tint); cache.set(k, m); return m; }
+    const S = img.width || 512, c = document.createElement('canvas'); c.width = c.height = S; const x = c.getContext('2d');
+    x.drawImage(img, 0, 0, S, S);
+    x.globalCompositeOperation = 'multiply'; x.fillStyle = tint; x.fillRect(0, 0, S, S);
+    x.globalCompositeOperation = 'source-over';
+    const motif = (cx, cy, s) => {
+      x.save(); x.translate(cx, cy); x.scale(s, s); x.fillStyle = ink; x.globalAlpha = .55;
+      for (const sx of [-1, 1]) {
+        x.save(); x.scale(sx, 1); x.beginPath();
+        x.moveTo(0, -60); x.bezierCurveTo(18, -40, 34, -30, 22, -6); x.bezierCurveTo(40, -18, 52, 4, 34, 18); x.bezierCurveTo(48, 30, 30, 52, 12, 40);
+        x.bezierCurveTo(16, 56, 6, 66, 0, 72); x.lineTo(0, -60); x.fill();
+        x.beginPath(); x.ellipse(30, -36, 6, 12, .6, 0, 6.3); x.fill(); x.beginPath(); x.ellipse(44, 36, 5, 10, -.5, 0, 6.3); x.fill();
+        x.restore();
+      }
+      x.globalAlpha = .35; x.beginPath(); x.arc(0, 6, 9, 0, 6.3); x.fill(); x.restore();
+    };
+    const n = 4, step = S / n;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { motif((i + .5) * step, (j + .5) * step, S / 512 * .9); motif(i * step, j * step, S / 512 * .55); }
+    // manchas de humedad que bajan desde el techo
+    for (let i = 0; i < 6; i++) { const gx = Math.random() * S, g = x.createLinearGradient(0, 0, 0, S * .6); g.addColorStop(0, 'rgba(40,30,15,.35)'); g.addColorStop(1, 'rgba(40,30,15,0)'); x.fillStyle = g; x.fillRect(gx, 0, 20 + Math.random() * 50, S * .6); }
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = set.map.anisotropy;
+    const rep = 1 / 1.6; t.repeat.set(rep, rep);
+    let m;
+    if (!pbr) m = new THREE.MeshLambertMaterial({ map: t });
+    else { m = new THREE.MeshStandardMaterial({ map: t, roughness: .95 }); if (set.normalMap) { m.normalMap = set.normalMap.clone(); m.normalMap.repeat.set(1 / 2.5, 1 / 2.5); } }
+    cache.set(k, keep(m)); return m;
+  };
+  const tex = { wood: makeTex('wood'), stone: makeTex('stone') };
   const mat = {
-    wood: M(tex.wood), paper: M(tex.paper), plaster: M(tex.plaster, { bump: .03 }), stone: M(tex.stone, { bump: .05 }), grass: M(tex.grass), stairs: M(tex.stairs),
-    fabric: M(tex.fabric, { bump: .01 }), metal: M(tex.metal, { metalness: .5, roughness: .6 }),
-    dark: M(null, { color: 0x1a1210, roughness: 1 }),
-    door: M(tex.wood, { color: 0x8a7060, roughness: .9 }),
-    black: new THREE.MeshBasicMaterial({ color: 0x000000 }),
-    knob: M(null, { color: 0x9a7b3a, metalness: .8, roughness: .4 }),
-    rug: M(tex.fabric, { color: 0x9a6a5a }),
-    glass: new THREE.MeshBasicMaterial({ color: 0x1b2a44, transparent: true, opacity: .85 }),
-    wax: new THREE.MeshBasicMaterial({ color: 0xd8cfb0 }),
+    wood: W.pm('wood_cabinet_worn_long'), darkwood: W.pm('dark_wood', { color: 0x9a8a80 }), stone: W.pm('mossy_stone_wall'),
+    plaster: W.pm('worn_plaster_wall', { color: 0xa59d90 }), ceiling: W.pm('worn_plaster_wall', { color: 0x8c857a }),
+    brick: W.pm('castle_brick_broken_06', { color: 0xb0a090 }), attic: W.pm('worn_planks', { color: 0xa09080 }), siding: W.pm('weathered_plank_siding', { color: 0x9a948c }),
+    plinth: W.pm('rustic_stone_wall', { color: 0x9a9690 }),
+    paperA: damask('#cdbb98', '#3b2a1e'), paperB: W.pm('peeling_painted_wall', { color: 0xb4a49c }), paperC: damask('#b9a58a', '#4a1414'),
+    wains: W.pm('wooden_panels', { color: 0x9a8070 }), tiles: W.pm('rounded_square_tiled_wall', { color: 0xc8c0b0, rough: .6 }),
+    trim: W.pm('dark_wood', { color: 0x7a6a60 }),
+    floor1: W.pm('old_wood_floor', { matte: .8 }), floor2: W.pm('dark_wooden_planks', { color: 0xb0a090, matte: .82 }), floor0: W.pm('concrete_floor_worn_001', { color: 0x8a8a84 }), floor3: W.pm('weathered_planks'),
+    parquet: W.pm('herringbone_parquet', { color: 0x8a6a50, matte: .72 }), kitchenFloor: W.pm('dirty_tiles', { color: 0xa09088 }), bathFloor: W.pm('old_mosaic_floor'), pantryFloor: W.pm('worn_planks'),
+    grass: W.pm('brown_mud_leaves_01', { color: 0x8a8a7a }), chapelFloor: W.pm('monastery_stone_floor'),
+    stairs: W.pm('dark_wooden_planks', { color: 0xa08878, matte: .8 }),
+    metal: W.cm(0x55585c, { rough: .45, metal: 1 }), fabric: W.pm('velour_velvet', { color: 0x6a1a1a }),
+    dark: W.cm(0x1a1210, { rough: 1 }), black: keep(new THREE.MeshBasicMaterial({ color: 0x000000 })),
+    knob: W.cm(0x9a7b3a, { rough: .35, metal: 1 }), rug: W.pm('fabric_pattern_07', { color: 0x8a3a30 }),
+    glass: keep(new THREE.MeshBasicMaterial({ color: 0x1b2a44, transparent: true, opacity: .9, map: windowView() })),
+    glassOut: W.cm(0x0a0e16, { rough: .08, metal: .2, env: 2.5 }),
+    wax: W.cm(0xe0d6bc, { rough: .55 }), bark: W.pm('bark_willow_02', { color: 0x8a8070 }), dirt: W.pm('brown_mud_leaves_01', { color: 0x6a5a48 }),
   };
   W.mat = mat; W.tex = tex;
-  W.shared = new Set(Object.values(mat));
+  W.wainsOff = { 1: null, 2: null };
+  const D = W.decor = createDecor(W);
 
   /** Fusiona toda la geometría estática que comparte material: cientos de mallas → una por material. */
+  /** zona de una posición: piso 0-3 (el techo pertenece al piso de abajo) u 'o' (exterior, tejado) */
+  W.cellOf = (v) => (v.x < -.6 || v.x > 26.6 || v.z < -.6 || v.z > 16.6 || v.y > Y[3] + 3.2) ? 'o' : v.y < -.1 ? '0' : v.y < 3.5 ? '1' : v.y < 7.1 ? '2' : '3';
+  const LAYER = (c) => c === 'o' ? 5 : 1 + (+c);
+  /**
+   * Oculta (por capas de cámara) lo que no puede verse desde donde está el jugador: su piso, el contiguo solo cerca de la escalera
+   * o trampilla que los une, y el exterior desde las plantas con ventanas. Fuera de la casa se ve todo. Devuelve la máscara de capas.
+   */
+  W.cull = (px, py, pz) => {
+    const out = px < -.3 || px > 26.3 || pz < -.3 || pz > 16.3, L = W.levelOfY(py + .2);
+    const inR = (x1, z1, x2, z2) => px >= x1 && px <= x2 && pz >= z1 && pz <= z2;
+    let mask = 1; // capa 0: criaturas, jugadores, efectos, objetos añadidos durante la partida
+    if (out) mask |= 0b111100; // desde fuera no se ve el sótano
+    else {
+      mask |= 1 << (1 + L);
+      if (L >= 1) mask |= 1 << 5;
+      // el piso contiguo solo se ve desde los cuartos que dan a la escalera o trampilla que los une
+      if (L === 0 || (L === 1 && (inR(0, 10, 9, 16) || inR(1, 8, 8.5, 10)))) mask |= (1 << 1) | (1 << 2);          // escalera del sótano (cocina)
+      if ((L === 1 || L === 2) && (inR(13, 10, 21, 16) || inR(9, 8, 24, 10))) mask |= (1 << 2) | (1 << 3);         // escalera principal
+      if (L === 3 || (L === 2 && inR(21, 10, 26, 16))) mask |= (1 << 3) | (1 << 4);                                // trampilla del ático
+    }
+    return mask;
+  };
   W.finalize = () => {
     const buckets = new Map(), drop = [];
     W.group.updateMatrixWorld(true);
-    const take = (geo, m, cast) => { const k = m.uuid + (cast ? 'c' : ''); if (!buckets.has(k)) buckets.set(k, { m, cast, geos: [] }); buckets.get(k).geos.push(geo); };
+    // cada fusión se agrupa además por piso (o exterior) para poder ocultar los pisos que el jugador no puede ver
+    const bb = new THREE.Box3(), cv = new THREE.Vector3();
+    const cls = (geo) => { bb.setFromBufferAttribute(geo.attributes.position); bb.getCenter(cv); return W.cellOf(cv); };
+    const take = (geo, m, cast) => { const c = cls(geo), k = m.uuid + c; if (!buckets.has(k)) buckets.set(k, { m, cast, c, geos: [] }); const b = buckets.get(k); b.cast ||= cast; b.geos.push(geo); };
     const norm = (g) => { const n = g.index ? g.toNonIndexed() : g.clone(); for (const a of Object.keys(n.attributes)) if (!['position', 'normal', 'uv'].includes(a)) n.deleteAttribute(a); return n; };
+    const isDyn = (o) => { for (let p = o; p; p = p.parent) if (p.userData.dynamic) return true; return false; };
     W.group.traverse(o => {
-      if (!o.isMesh || o.userData.dynamic || o.isInstancedMesh) return;
+      if (!o.isMesh || o.isInstancedMesh || isDyn(o)) return;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       if (!mats.every(m => W.shared.has(m))) return;
+      if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
       const g = norm(o.geometry); g.applyMatrix4(o.matrixWorld);
       if (!g.attributes.uv) return;
       if (Array.isArray(o.material)) {
@@ -57,50 +157,135 @@ export function buildWorld(scene, quality = 1) {
       } else take(g, o.material, o.castShadow);
       drop.push(o);
     });
-    for (const o of drop) { o.parent.remove(o); o.geometry.dispose(); }
-    for (const { m, cast, geos } of buckets.values()) {
+    for (const o of drop) { o.parent.remove(o); if (!o.geometry.userData.keep) o.geometry.dispose(); }
+    W.cells = [];
+    for (const { m, cast, c, geos } of buckets.values()) {
       const merged = mergeGeometries(geos, false); if (!merged) continue;
       merged.computeBoundingSphere();
-      const mesh = new THREE.Mesh(merged, m); mesh.castShadow = cast; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.userData.merged = true;
-      W.group.add(mesh); geos.forEach(g => g.dispose());
+      const mesh = new THREE.Mesh(merged, m); mesh.castShadow = cast; mesh.receiveShadow = true; mesh.matrixAutoUpdate = false; mesh.userData.merged = true; mesh.userData.cls = c;
+      mesh.layers.set(LAYER(c)); W.group.add(mesh); geos.forEach(g => g.dispose()); W.cells.push(mesh);
     }
-    W.group.traverse(o => { if (!o.userData.dynamic && !o.isGroup) { o.updateMatrix(); o.matrixAutoUpdate = false; } });
+    // el resto (puertas, bombillas, llamas, calcomanías, objetos sueltos) se clasifica por su posición; lo que está fuera del mapa (-50) queda en la capa 0
+    const wb = new THREE.Box3();
+    for (const ch of W.group.children) {
+      if (ch.userData.merged) continue;
+      wb.setFromObject(ch, true); if (wb.isEmpty()) continue; wb.getCenter(cv);
+      if (cv.y < -10) continue;
+      const ly = LAYER(W.cellOf(cv)); ch.traverse(o => o.layers.set(ly));
+    }
+    // grupos vacíos que quedaron tras fusionar
+    const empty = []; W.group.traverse(o => { if (o !== W.group && (o.isGroup || o.type === 'Object3D') && !o.children.length && !o.userData.dynamic) empty.push(o); });
+    for (const o of empty) o.parent?.remove(o);
+    W.group.traverse(o => { if (!isDyn(o) && !o.isGroup) { o.updateMatrix(); o.matrixAutoUpdate = false; } });
     W.merged = { from: drop.length, to: buckets.size };
   };
-  const wallMat = [mat.stone, mat.paper, mat.plaster, mat.plaster];
 
   /* ---------- primitivas ---------- */
+  /** caja con UV en coordenadas del mundo (metros): las texturas siguen continuas de un trozo de muro al siguiente */
+  W.geo = (x1, y1, z1, x2, y2, z2) => {
+    const w = x2 - x1, h = y2 - y1, d = z2 - z1, cx = (x1 + x2) / 2, cy = (y1 + y2) / 2, cz = (z1 + z2) / 2;
+    const g = new THREE.BoxGeometry(w, h, d), p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+    for (let i = 0; i < p.count; i++) {
+      const X = p.getX(i) + cx, Yv = p.getY(i) + cy, Z = p.getZ(i) + cz, nx = n.getX(i), ny = n.getY(i), nz = n.getZ(i);
+      if (Math.abs(nx) > .5) uv.setXY(i, nx > 0 ? -Z : Z, Yv); else if (Math.abs(ny) > .5) uv.setXY(i, X, ny > 0 ? -Z : Z); else uv.setXY(i, nz > 0 ? X : -X, Yv);
+    }
+    g.translate(cx, cy, cz); return g;
+  };
   W.addBox = (x1, y1, z1, x2, y2, z2, m, o = {}) => {
-    const w = x2 - x1, h = y2 - y1, d = z2 - z1;
-    const mesh = new THREE.Mesh(boxGeo(w, h, d, o.tile || 2), m);
-    mesh.position.set((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2);
+    const mesh = new THREE.Mesh(W.geo(x1, y1, z1, x2, y2, z2), m);
     mesh.castShadow = o.cast !== false; mesh.receiveShadow = true;
     W.group.add(mesh);
     if (o.col !== false) { const c = { x1, z1, x2, z2, y0: y1, y1: y2, on: true, ramp: o.ramp || null }; W.colliders.push(c); mesh.userData.col = c; }
     return mesh;
   };
+  /** solo colisión (el aspecto lo pone un modelo) */
+  W.col = (x1, y1, z1, x2, y2, z2) => { const c = { x1, z1, x2, z2, y0: y1, y1: y2, on: true }; W.colliders.push(c); return c; };
+  W.colBox = (x, y, z, w, h, d) => W.col(x - w / 2, y, z - d / 2, x + w / 2, y + h, z + d / 2);
   /** mueble centrado en (x,z) con base en y */
-  W.box = (x, y, z, w, h, d, m, o = {}) => W.addBox(x - w / 2, y, z - d / 2, x + w / 2, y + h, z + d / 2, m || mat.wood, { tile: 1, ...o });
+  W.box = (x, y, z, w, h, d, m, o = {}) => W.addBox(x - w / 2, y, z - d / 2, x + w / 2, y + h, z + d / 2, m || mat.wood, o);
+  /** coloca un modelo real; col = true añade su caja de colisión */
+  W.model = (name, x, y, z, w, h, d, o = {}) => {
+    const g = Assets.place(name, x, y, z, w, h, d, o); if (!g) return null;
+    g.traverse(c => { if (c.isMesh) (Array.isArray(c.material) ? c.material : [c.material]).forEach(m => W.shared.add(m)); });
+    if (o.dynamic) g.userData.dynamic = true;
+    W.group.add(g);
+    if (o.col) { const s = g.userData.size, q = Math.abs(Math.round((o.rot || 0) / (Math.PI / 2))) % 2 === 1, sx = q ? s.z : s.x, sz = q ? s.x : s.z; W.col(x - sx / 2, y, z - sz / 2, x + sx / 2, y + Math.min(s.y, o.colH || 9), z + sz / 2); }
+    return g;
+  };
+  /** plano horizontal con UV del mundo (alfombras, suelos de cada cuarto) */
+  W.floorPlane = (x1, z1, x2, z2, y, m) => {
+    const g = new THREE.PlaneGeometry(x2 - x1, z2 - z1); g.rotateX(-Math.PI / 2); g.translate((x1 + x2) / 2, y, (z1 + z2) / 2);
+    const p = g.attributes.position, uv = g.attributes.uv; for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i), -p.getZ(i));
+    const mesh = new THREE.Mesh(g, m); mesh.receiveShadow = true; W.group.add(mesh); return mesh;
+  };
 
+  const floorMat = [mat.floor0, mat.floor1, mat.floor2, mat.floor3];
   W.slab = (lvl, x1, z1, x2, z2, o = {}) => {
     const y = Y[lvl];
-    const m = [mat.plaster, mat.plaster, lvl === 0 ? mat.stone : mat.wood, mat.plaster, mat.plaster, mat.plaster];
+    const m = [mat.plaster, mat.plaster, floorMat[lvl], lvl === 1 ? mat.plaster : mat.ceiling, mat.plaster, mat.plaster];
     W.addBox(x1, y - 0.3, z1, x2, y, z2, m, { col: false, cast: false });
     if (o.walk !== false) W.surfaces.push({ x1, z1, x2, z2, y, lvl });
   };
 
-  /* ---------- muros con puertas ---------- */
+  /* ---------- muros con revestimiento por habitación ---------- */
+  // estilo de cada cara: papel, zócalo (madera/azulejo) y su altura
+  const STYLE = {
+    sala: ['paperA', 'wains', .95], hall: ['paperA', 'wains', .95], comedor: ['paperC', 'wains', .95], pasillo: ['paperA', 'wains', .95], escalera: ['paperA', 'wains', .95], estudio: ['paperC', 'wains', .95],
+    cocina: ['plaster', 'tiles', 1.3], despensa: ['plaster', null, 0], baño: ['paperB', 'tiles', 1.4],
+    dormitorio: ['paperC', 'wains', .95], infantil: ['paperB', 'wains', .95], biblioteca: ['paperA', 'wains', .95], principal: ['paperC', 'wains', .95], costura: ['paperB', 'wains', .95],
+    sotano: ['brick', null, 0], atico: ['attic', null, 0],
+  };
+  /** revestimiento de una cara de muro: ax 'x' (muro paralelo a X en z=f) o 'z'; side ±1 hacia la cara */
+  function skin(lvl, ax, f, s, e, y0, y1, side, full) {
+    const y = Y[lvl], len = e - s; if (len < .02) return;
+    const mid = (s + e) / 2, px = ax === 'x' ? mid : f + side * .4, pz = ax === 'x' ? f + side * .4 : mid;
+    const room = roomAt(lvl, px, pz);
+    const face = T / 2;
+    const box = (a, b, t0, t1, m) => { // a,b: alturas; t0,t1: distancia desde el eje del muro
+      if (b - a < .005) return;
+      const n0 = f + side * t0, n1 = f + side * t1;
+      if (ax === 'x') W.addBox(s, a, Math.min(n0, n1), e, b, Math.max(n0, n1), m, { col: false, cast: false });
+      else W.addBox(Math.min(n0, n1), a, s, Math.max(n0, n1), b, e, m, { col: false, cast: false });
+    };
+    if (!room) { // exterior de la casa
+      if (lvl === 1 || lvl === 2 || lvl === 3) box(y0, y1, face, face + .012, mat.siding);
+      if (lvl === 1 && y0 <= y + .01) box(-.02, .55, face, face + .07, mat.plinth);
+      return;
+    }
+    const [paper, wains, wh] = STYLE[room] || ['plaster', null, 0];
+    const top = y + wh;
+    if (wains) {
+      box(y0, Math.min(y1, top), face, face + .02, mat[wains]);
+      if (y1 > top) { box(top - .02, top + .045, face, face + .04, mat.trim); }
+    }
+    box(Math.max(y0, wains ? top : y0), y1, face, face + .004, mat[paper]);
+    if (full && y0 <= y + .01 && wains !== 'tiles' && lvl !== 0) box(y, y + .16, face, face + .035, mat.trim); // rodapié
+    if (y1 >= y + WH - .01 && lvl >= 1 && lvl <= 2) box(y + WH - .1, y + WH, face, face + .06, mat.trim); // moldura del techo
+  }
+  W.skin = skin;
+  function casing(lvl, ax, f, at, w) { // marco de puerta en ambas caras + forro del vano
+    const y = Y[lvl], c = mat.trim;
+    for (const side of [-1, 1]) {
+      const room = roomAt(lvl, ax === 'x' ? at : f + side * .4, ax === 'x' ? f + side * .4 : at); if (!room && lvl !== 1) continue;
+      const t0 = T / 2, t1 = T / 2 + .03, n0 = f + side * t0, n1 = f + side * t1, lo = Math.min(n0, n1), hi = Math.max(n0, n1);
+      const bx = (a1, b1, a2, b2) => ax === 'x' ? W.addBox(a1, b1, lo, a2, b2, hi, c, { col: false }) : W.addBox(lo, b1, a1, hi, b2, a2, c, { col: false });
+      bx(at - w / 2 - .1, y, at - w / 2, y + 2.46); bx(at + w / 2, y, at + w / 2 + .1, y + 2.46); bx(at - w / 2 - .1, y + 2.4, at + w / 2 + .1, y + 2.52);
+    }
+    const lo = f - T / 2 - .002, hi = f + T / 2 + .002;
+    if (ax === 'x') { W.addBox(at - w / 2, y, lo, at - w / 2 + .03, y + 2.4, hi, c, { col: false }); W.addBox(at + w / 2 - .03, y, lo, at + w / 2, y + 2.4, hi, c, { col: false }); W.addBox(at - w / 2, y + 2.37, lo, at + w / 2, y + 2.4, hi, c, { col: false }); }
+    else { W.addBox(lo, y, at - w / 2, hi, y + 2.4, at - w / 2 + .03, c, { col: false }); W.addBox(lo, y, at + w / 2 - .03, hi, y + 2.4, at + w / 2, c, { col: false }); W.addBox(lo, y + 2.37, at - w / 2, hi, y + 2.4, at + w / 2, c, { col: false }); }
+  }
+
+  /* ---------- puertas ---------- */
   function doorObj(lvl, ax, fx, fz, at, w, d) {
     const y = Y[lvl];
     const id = d.id;
     const pivot = new THREE.Group();
     const hx = ax === 'x' ? at - w / 2 : fx, hz = ax === 'x' ? fz : at - w / 2;
-    pivot.position.set(hx, y, hz);
-    const panel = new THREE.Mesh(ax === 'x' ? new THREE.BoxGeometry(w - 0.04, 2.4, 0.07) : new THREE.BoxGeometry(0.07, 2.4, w - 0.04), mat.door);
-    panel.position.set(ax === 'x' ? w / 2 : 0, 1.2, ax === 'x' ? 0 : w / 2);
-    panel.castShadow = true; panel.userData.dynamic = true; pivot.add(panel);
-    const knob = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 6), mat.knob); knob.userData.dynamic = true;
-    knob.position.set(ax === 'x' ? w - 0.2 : 0.05, 1.05, ax === 'x' ? 0.05 : w - 0.2); pivot.add(knob);
+    pivot.position.set(hx, y, hz); pivot.userData.dynamic = true;
+    const panel = D.door(w - 0.04, 2.38, .05, { exterior: lvl === 1 && (id === 'front' || id === 'back') });
+    if (ax === 'z') panel.rotation.y = -Math.PI / 2; // el panel ya se construye desde la bisagra (x = 0 … w)
+    pivot.add(panel);
     W.group.add(pivot);
     const col = ax === 'x'
       ? { x1: at - w / 2, x2: at + w / 2, z1: fz - 0.1, z2: fz + 0.1, y0: y, y1: y + 2.4, on: true, door: id }
@@ -113,41 +298,33 @@ export function buildWorld(scene, quality = 1) {
   }
   /** wall(lvl, x1,z1,x2,z2, doors[{at,w,key,id}]) alineado a ejes */
   W.wall = (lvl, x1, z1, x2, z2, doors = [], mAll) => {
-    const y = Y[lvl], m = mAll || wallMat[lvl];
-    const horiz = z1 === z2;
+    const y = Y[lvl], core = mAll || (lvl === 0 ? mat.brick : lvl === 3 ? mat.attic : mat.plaster);
+    const horiz = z1 === z2, ax = horiz ? 'x' : 'z';
     const a1 = horiz ? x1 : z1, a2 = horiz ? x2 : z2, f = horiz ? z1 : x1;
     const gaps = doors.slice().sort((p, q) => p.at - q.at);
     let cur = a1;
-    const seg = (s, e, y0, y1) => {
+    const seg = (s, e, y0, y1, col) => {
       if (e - s < 0.01) return;
-      if (horiz) W.addBox(s, y0, f - T / 2, e, y1, f + T / 2, m, { tile: 2.5 });
-      else W.addBox(f - T / 2, y0, s, f + T / 2, y1, e, m, { tile: 2.5 });
+      if (horiz) W.addBox(s, y0, f - T / 2, e, y1, f + T / 2, core, { col });
+      else W.addBox(f - T / 2, y0, s, f + T / 2, y1, e, core, { col });
+      if (!mAll) for (const side of [-1, 1]) skin(lvl, ax, f, s, e, y0, y1, side, col);
     };
     for (const g of gaps) {
       const w = g.w || 1.2, s = g.at - w / 2, e = g.at + w / 2;
-      seg(cur, s, y, y + WH);
-      // dintel
-      if (horiz) W.addBox(s, y + 2.4, f - T / 2, e, y + WH, f + T / 2, m, { col: false });
-      else W.addBox(f - T / 2, y + 2.4, s, f + T / 2, y + WH, e, m, { col: false });
-      if (g.id) doorObj(lvl, horiz ? 'x' : 'z', horiz ? 0 : f, horiz ? f : 0, g.at, w, g);
+      seg(cur, s, y, y + WH, true);
+      seg(s, e, y + 2.4, y + WH, false); // dintel
+      if (!mAll) casing(lvl, ax, f, g.at, w);
+      if (g.id) doorObj(lvl, ax, horiz ? 0 : f, horiz ? f : 0, g.at, w, g);
       cur = e;
     }
-    seg(cur, a2, y, y + WH);
+    seg(cur, a2, y, y + WH, true);
   };
 
   /* ---------- rampas / escaleras ---------- */
   W.ramp = (lvlBottom, x1, z1, x2, z2, axis, yLow, yHigh, lowAtMin) => {
     const r = { x1, z1, x2, z2, axis, ya: lowAtMin ? yLow : yHigh, yb: lowAtMin ? yHigh : yLow };
     W.ramps.push(r);
-    // malla inclinada
-    const len = axis === 'x' ? x2 - x1 : z2 - z1, wid = axis === 'x' ? z2 - z1 : x2 - x1, dy = r.yb - r.ya;
-    const L = Math.hypot(len, dy);
-    const m = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? L : wid, 0.25, axis === 'x' ? wid : L), mat.stairs);
-    m.material.map.repeat.set(1, 1);
-    const ang = Math.atan2(dy, len);
-    m.position.set((x1 + x2) / 2, (r.ya + r.yb) / 2 - 0.125, (z1 + z2) / 2);
-    if (axis === 'x') m.rotation.z = ang; else m.rotation.x = -ang;
-    m.castShadow = m.receiveShadow = true; W.group.add(m);
+    D.stairs(r);
     return r;
   };
   const rampH = (r, x, z) => {
@@ -213,60 +390,55 @@ export function buildWorld(scene, quality = 1) {
   };
 
   /* ---------- luces / decals / items / hide ---------- */
-  W.lamp = (x, y, z, on = true) => { W.lamps.push({ pos: new THREE.Vector3(x, y, z), on, intensity: 1 }); const m = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffd9a0 })); m.position.set(x, y, z); W.group.add(m); W.lamps[W.lamps.length - 1].mesh = m; };
+  /** lámpara de techo: kind = 'chand' (araña), 'crystal', 'pendant', 'bulb', 'lantern' */
+  W.lamp = (x, y, z, on = true, kind = 'pendant') => {
+    const rec = { pos: new THREE.Vector3(x, y, z), on, intensity: 1 };
+    rec.mesh = D.lamp(kind, x, y, z);
+    W.lamps.push(rec);
+  };
   W.decal = (x, y, z, ry, w, h, kind, text, min = 0) => {
     const key = kind + '|' + text; W._decalTex = W._decalTex || {};
     const map = (kind === 'scratch' || kind === 'trail' || kind === 'web') ? (W._decalTex[key] || (W._decalTex[key] = paintTex(kind, text))) : paintTex(kind, text);
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, opacity: kind === 'uv' ? 0.95 : 0.9, side: kind === 'web' ? THREE.DoubleSide : THREE.FrontSide }));
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, opacity: kind === 'uv' ? 0.95 : kind === 'blood' ? .82 : 0.9, side: kind === 'web' ? THREE.DoubleSide : THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: -2 }));
+    if (kind === 'blood' || kind === 'scratch') m.material.color.setRGB(.78, .7, .7);
     m.position.set(x, y, z); m.rotation.y = ry; m.visible = min <= 0 && kind !== 'uv'; m.userData.dynamic = true; W.group.add(m);
     W.decals.push({ mesh: m, min, kind }); return m;
   };
-  W.painting = (x, y, z, ry, kind = 'portrait') => W.decal(x, y, z, ry, 1.1, 1.1, kind, '', 0);
+  /** cuadro con marco tallado real; kind = textura del lienzo */
+  W.painting = (x, y, z, ry, kind = 'portrait') => D.painting(x, y, z, ry, kind);
   /** decal en el suelo (rastros de sangre) que aparece con el enojo */
   W.floorDecal = (x, y, z, rot, w, h, kind, min = 0) => {
     const m = W.decal(x, y + 0.012, z, 0, w, h, kind, '', min); m.rotation.set(-Math.PI / 2, 0, rot);
-    m.material.polygonOffset = true; m.material.polygonOffsetFactor = -2; return m;
+    return m;
   };
-  /** ventana con vidrio azulado (brilla con los relámpagos) en un muro exterior. n = normal hacia el interior */
-  W.window = (lvl, x, z, axis, n, w = 1.1, h = 1.2, y0 = 1.15) => {
-    const y = Y[lvl] + y0 + h / 2, off = 0.106;
-    for (const s of [n, -n]) { // cara interior y exterior
-      const g = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat.glass);
-      if (axis === 'x') { g.position.set(x, y, z + s * off); g.rotation.y = s > 0 ? 0 : Math.PI; } else { g.position.set(x + s * off, y, z); g.rotation.y = s > 0 ? Math.PI / 2 : -Math.PI / 2; }
-      W.group.add(g);
-      const bars = [[0, 0, w + .12, .07], [0, h / 2 + .03, w + .12, .07], [0, -h / 2 - .03, w + .16, .1], [0, 0, .06, h], [-w / 2 - .03, 0, .07, h + .1], [w / 2 + .03, 0, .07, h + .1]];
-      for (const [bx, by, bw, bh] of bars) {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(axis === 'x' ? bw : .05, bh, axis === 'x' ? .05 : bw), mat.dark);
-        if (axis === 'x') b.position.set(x + bx, y + by, z + s * (off + .02)); else b.position.set(x + s * (off + .02), y + by, z + bx);
-        W.group.add(b);
-      }
-    }
-    W.windows = (W.windows || 0) + 1;
-  };
-  /** llama de vela (parpadea en fx.js) */
+  /** ventana con marco de madera, alféizar, cortinas y vidrio (brilla con los relámpagos). n = normal hacia el interior */
+  W.window = (lvl, x, z, axis, n, w = 1.1, h = 1.2, y0 = 1.15) => { D.window(lvl, x, z, axis, n, w, h, y0); W.windows = (W.windows || 0) + 1; };
+  /** vela con llama que parpadea (fx.js); holder: 'none' | 'stick' */
   W.flames = [];
-  W.flame = (x, y, z, s = 1) => {
+  W.flame = (x, y, z, s = 1, holder = 'none') => D.candle(x, y, z, s, holder);
+  W.flameSprite = (x, y, z, s = 1) => {
     if (!W.flameMat) W.flameMat = new THREE.SpriteMaterial({ map: paintTex('flame'), color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-    const c = new THREE.Mesh(new THREE.CylinderGeometry(.025 * s, .03 * s, .16 * s, 6), mat.wax); c.position.set(x, y + .08 * s, z); W.group.add(c);
-    const f = new THREE.Sprite(W.flameMat); f.position.set(x, y + .2 * s, z); f.scale.set(.07 * s, .14 * s, 1); f.userData.dynamic = true; f.userData.s = s; W.group.add(f); W.flames.push(f);
+    const f = new THREE.Sprite(W.flameMat); f.position.set(x, y, z); f.scale.set(.07 * s, .14 * s, 1); f.userData.dynamic = true; f.userData.s = s; W.group.add(f); W.flames.push(f); return f;
   };
-  W.item = (id, x, y, z, color, shape = 'box', size = 0.18) => {
-    const g = shape === 'sphere' ? new THREE.SphereGeometry(size / 1.6, 12, 12) : shape === 'bottle' ? new THREE.CylinderGeometry(size / 3, size / 2.4, size * 1.6, 10) : shape === 'key' ? new THREE.TorusGeometry(size / 2, size / 6, 6, 12) : new THREE.BoxGeometry(size * 1.4, size, size);
-    const m = new THREE.Mesh(g, W.quality ? new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: .35, roughness: .5, metalness: .3 }) : new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: .4 }));
-    m.position.set(x, y, z); m.castShadow = true; m.userData.dynamic = true; m.userData.spin = shape !== 'bottle'; m.userData.y0 = y; W.group.add(m); W.items[id] = m; return m;
+  /** objeto recogible: modelo detallado (decor.js) con un brillo tenue para encontrarlo en la oscuridad */
+  W.item = (id, x, y, z) => {
+    const m = D.item(id); m.position.set(x, y, z); m.userData.dynamic = true; m.userData.y0 = y; W.group.add(m); W.items[id] = m;
+    m.visible = y > -10; // los objetos que se entregan directamente no existen en el mundo
+    if (m.visible) D.glint(m);
+    return m;
   };
+  /** reacción única cuando el estado de la partida (W.S, lo asigna game.js) cumple test */
+  W.watch = (test, fn) => { let done = false; W.anim.push((dt) => { if (!done && W.S && test(W.S)) { done = true; fn(); } }); };
+  /** animación suave de 0 a 1 en dur segundos */
+  W.tween = (dur, fn) => { let t = 0; const f = (dt) => { t = Math.min(1, t + dt / dur); const k = t * t * (3 - 2 * t); fn(k); if (t >= 1) W.anim.splice(W.anim.indexOf(f), 1); }; W.anim.push(f); };
   /** armario/escondite: face = dirección hacia donde mira la puerta */
   W.hide = (id, x, z, lvl, face, w = 1.0, d = 0.65, h = 2.1, openType = 'closet') => {
     const y = Y[lvl];
     const f = { '+x': [1, 0], '-x': [-1, 0], '+z': [0, 1], '-z': [0, -1] }[face];
     const sx = f[0] ? d : w, sz = f[1] ? d : w;
-    const body = W.box(x, y, z, sx, h, sz, mat.wood, { tile: 1 });
-    // hoja frontal oscura
-    const door = new THREE.Mesh(new THREE.BoxGeometry(f[0] ? 0.03 : w - 0.1, h - 0.15, f[1] ? 0.03 : w - 0.1), mat.dark);
-    door.position.set(x + f[0] * (d / 2 + 0.012), y + h / 2, z + f[1] * (d / 2 + 0.012)); W.group.add(door);
-    const slit = new THREE.Mesh(new THREE.BoxGeometry(f[0] ? 0.035 : w * .6, 0.05, f[1] ? 0.035 : w * .6), mat.black);
-    slit.position.set(x + f[0] * (d / 2 + 0.02), y + 1.5, z + f[1] * (d / 2 + 0.02)); W.group.add(slit);
-    const rec = { id, x, z, lvl, y, yaw: Math.atan2(-f[0], -f[1]) + Math.PI, face: f, openType, occ: [], pos: new THREE.Vector3(x + f[0] * (d / 2 + 0.7), y + 1, z + f[1] * (d / 2 + 0.7)), inside: new THREE.Vector3(x, y, z), body };
+    const col = W.col(x - sx / 2, y, z - sz / 2, x + sx / 2, y + h, z + sz / 2);
+    const body = D.hide(openType, x, y, z, f, w, d, h);
+    const rec = { id, x, z, lvl, y, face: f, openType, occ: [], pos: new THREE.Vector3(x + f[0] * (d / 2 + 0.7), y + 1, z + f[1] * (d / 2 + 0.7)), inside: new THREE.Vector3(x, y, z), body, col };
     // yaw de cámara mirando hacia FUERA del armario (en dirección f)
     rec.yaw = Math.atan2(-f[0], -f[1]);
     rec.hp = 0;
@@ -358,7 +530,23 @@ export function buildWorld(scene, quality = 1) {
       else d.slam = false;
       d.col.on = d.angle < 0.55;
     }
+    for (const a of W.anim.slice()) a(dt);
   };
+  /** reacciones visuales a los eventos de la partida (cajones que se abren, reliquias en el altar…) */
+  W.react = (kind, id, game) => { for (const h of W.hooks) h(kind, id, game); };
 
   return W;
+
+  /** vista nocturna para el interior de las ventanas: cielo, árboles muertos y gotas */
+  function windowView() {
+    const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+    const g = x.createLinearGradient(0, 0, 0, 256); g.addColorStop(0, '#4a5878'); g.addColorStop(.6, '#2a3348'); g.addColorStop(1, '#10141c'); x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+    x.fillStyle = 'rgba(200,210,230,.25)'; x.beginPath(); x.arc(190, 52, 18, 0, 6.3); x.fill();
+    x.strokeStyle = '#06080c'; x.lineCap = 'round';
+    const branch = (px, py, a, len, w) => { if (w < .6) return; const ex = px + Math.cos(a) * len, ey = py + Math.sin(a) * len; x.lineWidth = w; x.beginPath(); x.moveTo(px, py); x.lineTo(ex, ey); x.stroke(); branch(ex, ey, a - .45 + Math.random() * .2, len * .72, w * .65); branch(ex, ey, a + .4 + Math.random() * .2, len * .7, w * .62); };
+    branch(60, 256, -Math.PI / 2 - .05, 70, 9); branch(200, 256, -Math.PI / 2 + .1, 50, 6);
+    x.fillStyle = '#05070a'; x.fillRect(0, 226, 256, 30);
+    for (let i = 0; i < 90; i++) { const px = Math.random() * 256, py = Math.random() * 256; x.strokeStyle = 'rgba(190,205,230,.22)'; x.lineWidth = 1; x.beginPath(); x.moveTo(px, py); x.lineTo(px + 1, py + 6 + Math.random() * 8); x.stroke(); }
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
 }

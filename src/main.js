@@ -2,6 +2,7 @@ import { Game } from './game.js';
 import { installLoop } from './loop.js';
 import { Net, COLORS } from './net.js';
 import { toggleFullscreen, isNative } from './mobile.js';
+import { Assets } from './assets.js';
 
 installLoop(Game);
 const $ = (id) => document.getElementById(id);
@@ -25,7 +26,11 @@ function applySet() {
   game.applySettings(s); game.showFps = s.fps; $('fps').textContent = '';
   document.body.classList.toggle('lq', s.quality === 0);
   localStorage.setItem('ashgrove', JSON.stringify({ ...saved, ...s, name: $('pname').value, diff: $('diff').value }));
+  if (!game.running && !game.loading) preload(s.quality);
 }
+/** precarga en el menú los modelos y texturas de la calidad elegida, para que la partida empiece al instante */
+function preload(q) { Assets.load(q, game.R).catch(() => {}); }
+Assets.listeners.add((p) => { const el = $('preload'); if (el) el.textContent = p < 1 ? `Preparando la casa… ${Math.round(p * 100)}%` : ''; });
 ['sVol', 'sSens', 'sQual', 'sFlash', 'sSubs', 'sDyn', 'sVib', 'sFps'].forEach(id => $(id).addEventListener('input', applySet)); applySet();
 
 // grano de película: una textura de ruido generada una sola vez

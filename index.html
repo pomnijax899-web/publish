@@ -58,7 +58,14 @@ kbd{background:#2a1a1a;border:1px solid #5a3030;padding:1px 6px;border-radius:3p
 #bars{position:absolute;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));width:150px;font-size:11px;letter-spacing:.12em;color:#8a7a6a}
 .bar{height:6px;background:#1a1010;border:1px solid #3a2222;margin:3px 0 8px}.bar i{display:block;height:100%;width:50%;background:#c9b26a}
 #inv{position:absolute;left:max(16px,env(safe-area-inset-left));bottom:max(16px,env(safe-area-inset-bottom));display:flex;gap:6px;flex-wrap:wrap;max-width:50vw}
-#inv span{background:rgba(20,10,10,.8);border:1px solid #4a2a2a;padding:3px 8px;font-size:12px;color:#d8cfc4}
+#inv span{background:rgba(20,10,10,.8);border:1px solid #4a2a2a;padding:3px 8px;font-size:12px;color:#d8cfc4;display:flex;align-items:center;gap:5px}
+#inv img{width:30px;height:30px;margin:-3px -2px -3px -5px;filter:drop-shadow(0 0 3px rgba(0,0,0,.9))}
+#loading{position:fixed;inset:0;z-index:40;background:#050304 radial-gradient(ellipse at 50% 60%,#1a0c0c,#050304 70%);display:flex;flex-direction:column;align-items:center;justify-content:center;color:#cbb9a5;font-family:Georgia,serif;text-align:center}
+#loading h2{font-size:28px;letter-spacing:6px;margin:0 0 18px;color:#b01818;text-shadow:0 0 18px #600}
+#loading .bar{width:min(420px,70vw);height:6px;background:#1a1010;border:1px solid #3a1a1a}
+#loading .bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5a0a0a,#c02020);transition:width .2s}
+#loading p{font-size:13px;color:#7a6a5a;margin-top:12px;font-style:italic}
+#preload{font-size:12px;color:#6a5a4a;margin:6px;min-height:16px}
 #party{position:absolute;right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));font-size:12px;text-align:right}
 #party div{margin:2px 0;text-shadow:0 0 4px #000}
 #eye{position:absolute;left:50%;top:14px;transform:translateX(-50%);font-size:12px;letter-spacing:.2em;color:#8a7a6a;text-align:center}
@@ -113,6 +120,7 @@ body.touch #party{top:calc(60px + env(safe-area-inset-top))}
 body.touch #obj{font-size:12px;max-width:38vw}
 body.touch #inv{left:50%;transform:translateX(-50%);bottom:max(6px,env(safe-area-inset-bottom));max-width:34vw;justify-content:center}
 body.touch #inv span{font-size:10px;padding:2px 6px}
+body.touch #inv img{width:22px;height:22px}
 body.touch #subs{bottom:22%;font-size:17px;max-width:60%}
 body.touch #prompt{font-size:16px;top:63%}
 body.touch #cross{width:4px;height:4px;margin:-2px}
@@ -140,7 +148,9 @@ body.touch .keys{grid-template-columns:repeat(3,58px)}
   <div class="row"><button class="btn small" id="bHow">Cómo jugar</button><button class="btn small" id="bSet">Ajustes</button><button class="btn small" id="bFs">⛶ Pantalla completa</button></div>
   <div class="row"><a class="btn small apk" id="bApk" href="descargas/MIAU-Ashgrove.apk" download="MIAU-Ashgrove.apk">⬇ Descargar para Android (APK)</a></div>
   <p class="warn">⚠ Contenido de terror intenso: sustos fuertes, luces intermitentes y sonidos graves. Se recomienda jugar de noche, con audífonos. Desde Ajustes puedes reducir los destellos.</p>
+  <div id="preload"></div>
 </div>
+<div id="loading" class="hidden"><h2>LA CASA ASHGROVE</h2><div class="bar"><i id="loadBar"></i></div><p id="loadTxt">Abriendo la casa…</p></div>
 
 <div id="mp" class="screen hidden">
   <h1 style="font-size:clamp(28px,6vw,52px)">Sala</h1>
